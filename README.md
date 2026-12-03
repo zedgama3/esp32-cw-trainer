@@ -5,6 +5,9 @@ sidetone and decoder itself, so timing stays exact, and a web page in Chrome (PC
 sending drawn to scale, scores your letter spacing and keying, and runs an echo tutor in Koch order.
 The longer-term goal is a QSO partner on the phone that talks back in Morse.
 
+**Try it:** [k0jin.com/projects/cw-trainer/app](https://k0jin.com/projects/cw-trainer/app/) (Chrome on Android or a PC; you need the board).
+Project page: [k0jin.com/projects/cw-trainer](https://k0jin.com/projects/cw-trainer/).
+
 ![Practice tab: live timing strip with your dits, dahs and gaps, decoded text and session stats](docs/screenshot.png)
 
 **Status:** keyer, sidetone, decoder, echo tutor and the training page work over USB and Bluetooth LE.
