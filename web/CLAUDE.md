@@ -12,6 +12,7 @@ The training page: live timing strip, gap histogram, in-browser tutor, history i
   - **Presets** (default): a menu of letters/overall WPM, editable, stored in `cw.presets.v1`. The board only receives `w`/`f`, and sending's Farnsworth is kept linked with `k =`.
   - **Manual**: number boxes. Only here can sending's Farnsworth be set apart with `k <n>`.
 - Pitch, keyer and swap live in the Settings dialog and are saved on the board.
+- **Keep the screen on while connected** (`awake`, Screen Wake Lock; `prefs.awake`, default on, saved in `cw.ui.v1`). Re-requested on `visibilitychange`, since the browser drops the lock when the page is hidden.
 - **Calculators** (`calc` in `app.js`): Farnsworth from a measured gap, timing from speed, dit ↔ WPM, time to send. `calc.gkOf` must stay the same formula as `farnsworthGapScale()` in `firmware/main/player.cpp`. Its "Use" buttons send `w`/`f` (or `k` when sending is split).
 - **Diagnostics**: the self-test, the raw contact lanes (`prefs.raw`) and a data log of every line in/out (in memory, downloadable as JSONL; `prefs.log`). Both prefs are saved in `cw.ui.v1`.
 

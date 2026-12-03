@@ -601,7 +601,34 @@ function setStatus(kind, text) {
   conn.up = kind === 'on';
   $('conn').className = 'pill ' + kind;
   $('connText').textContent = text;
+  awake.sync();
 }
+
+// Keep the screen on while connected (Screen Wake Lock; Settings → General, prefs.awake).
+// The browser drops the lock whenever the page is hidden, so it's requested again on return.
+const awake = {
+  lock: null, busy: false, again: false,
+  want() { return prefs.awake && conn.up && document.visibilityState === 'visible'; },
+  async sync() {
+    if (!('wakeLock' in navigator)) return;
+    if (this.busy) { this.again = true; return; }   // re-check once the current request settles
+    this.busy = true;
+    try {
+      if (this.want() && !this.lock) {
+        const l = await navigator.wakeLock.request('screen');
+        l.addEventListener('release', () => { if (this.lock === l) this.lock = null; });
+        this.lock = l;
+      } else if (!this.want() && this.lock) {
+        const l = this.lock;
+        this.lock = null;
+        await l.release();
+      }
+    } catch { /* refused (e.g. battery saver): carry on without it */ }
+    this.busy = false;
+    if (this.again) { this.again = false; this.sync(); }
+  },
+};
+document.addEventListener('visibilitychange', () => awake.sync());
 
 async function connectWith(T) {
   if (conn.t) await conn.t.close();
@@ -751,7 +778,7 @@ function applyGapScale() {
 // shows number boxes instead, and only then can sending's Farnsworth be set apart.
 const PSTORE = 'cw.presets.v1', USTORE = 'cw.ui.v1';
 // Page preferences (Settings → Diagnostics), saved with the speed mode in cw.ui.v1
-const prefs = { raw: true, log: false, fold: null };
+const prefs = { raw: true, log: false, fold: null, awake: true };
 const DEFAULT_PRESETS = [
   { name: 'Gentle start', w: 12, f: 5, d: 'Slow, roomy letters for your very first sessions. Move up once a few letters feel familiar.' },
   { name: 'First letters', w: 15, f: 6, d: 'Learning your first letters, with lots of thinking time between them.' },
@@ -775,11 +802,12 @@ const presets = {
       prefs.raw = u.raw ?? true;
       prefs.log = !!u.log;
       if (Array.isArray(u.fold)) prefs.fold = u.fold;
+      prefs.awake = u.awake ?? true;
     } catch { /* ignore */ }
     if (!prefs.fold) prefs.fold = [...FOLD_DEFAULT];
   },
   save() { localStorage.setItem(PSTORE, JSON.stringify(this.list)); },
-  saveUi() { localStorage.setItem(USTORE, JSON.stringify({ manual: this.manual, raw: prefs.raw, log: prefs.log, fold: prefs.fold })); },
+  saveUi() { localStorage.setItem(USTORE, JSON.stringify({ manual: this.manual, raw: prefs.raw, log: prefs.log, fold: prefs.fold, awake: prefs.awake })); },
   // 0 and anything >= letters both mean "no stretch"
   norm: (w, f) => (f > 0 && f < w ? f : 0),
   label(p) { return `${p.name}: ${p.w}${this.norm(p.w, p.f) ? '/' + p.f : ''} WPM`; },
@@ -971,6 +999,9 @@ function bindSettings() {
   }));
   $('setSplit').addEventListener('change', () => conn.send($('setSplit').checked ? `k ${board.cfg.farns}` : 'k ='));
   $('setMode').addEventListener('change', () => conn.send(`m ${$('setMode').value.toLowerCase()}`));
+  $('setAwake').checked = prefs.awake;
+  if (!('wakeLock' in navigator)) { $('setAwake').disabled = true; $('awakeNote').textContent = 'This browser can\'t keep the screen on.'; }
+  $('setAwake').addEventListener('change', () => { prefs.awake = $('setAwake').checked; presets.saveUi(); awake.sync(); });
   $('setSwap').addEventListener('change', () => {
     if ($('setSwap').checked !== !!board.cfg.swap) conn.send('x');
   });
