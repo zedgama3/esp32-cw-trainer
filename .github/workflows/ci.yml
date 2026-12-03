@@ -13,14 +13,14 @@ jobs:
   desktop-tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Keyer, decoder, player and tutor tests
         run: ./test/run.sh
 
   web:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Check the page's script and the bridge parse
         run: |
           node --check web/app.js
@@ -29,7 +29,7 @@ jobs:
   firmware:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Build with ESP-IDF
         uses: espressif/esp-idf-ci-action@v1
         with:
