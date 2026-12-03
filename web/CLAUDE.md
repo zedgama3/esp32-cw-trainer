@@ -1,0 +1,35 @@
+# Web page (`web/`)
+
+The training page: live timing strip, gap histogram, in-browser tutor, history in localStorage. Plain HTML/JS/CSS with no build step; any static https host can serve it (hosted copy planned on k0jin.com). Project-wide rules are in the root `CLAUDE.md`.
+
+## Transports
+- One interface in `app.js` for three transports: the bridge (`serve.py`: serial → SSE + POST, stdlib only), Web Serial, and Web Bluetooth (Nordic UART Service UUIDs, 20-byte queued writes, auto-reconnect). Web Serial and Bluetooth need https or localhost.
+- The page auto-connects to the bridge only on localhost; hosted copies hide the bridge button.
+- In web mode (`o 1`) the board is I/O only: it plays `s <text>` and reports key edges, paddle contacts and letters. Protocol: `PROTOCOL.md`.
+
+## Settings
+- Speed mode (saved in `cw.ui.v1`):
+  - **Presets** (default): a menu of letters/overall WPM, editable, stored in `cw.presets.v1`. The board only receives `w`/`f`, and sending's Farnsworth is kept linked with `k =`.
+  - **Manual**: number boxes. Only here can sending's Farnsworth be set apart with `k <n>`.
+- Pitch, keyer and swap live in the Settings dialog and are saved on the board.
+- **Calculators** (`calc` in `app.js`): Farnsworth from a measured gap, timing from speed, dit ↔ WPM, time to send. `calc.gkOf` must stay the same formula as `farnsworthGapScale()` in `firmware/main/player.cpp`. Its "Use" buttons send `w`/`f` (or `k` when sending is split).
+- **Diagnostics**: the self-test, the raw contact lanes (`prefs.raw`) and a data log of every line in/out (in memory, downloadable as JSONL; `prefs.log`). Both prefs are saved in `cw.ui.v1`.
+
+## Practice tab
+- Top bar:
+  - **Clear** (`practice.clear()`): snapshot, then a fresh session. The old session is saved to History after 10 s unless the toast's Undo or "Don't save it" is used.
+  - **Just send** (`practice.counting = false`, not persisted): letters are drawn and decoded but skip analysis, session stats, drill and keying. Ignored while the tutor runs.
+- Cards with `data-fold` collapse to a one-line summary (`updateFolds()`). The folded set is saved as `fold` in `cw.ui.v1` (default: spacing, keying, gaps).
+
+## "Your keying" card (iambic only)
+- Uses the board's paddle contact events (`c`). For each letter it measures when the side that drove the last element was let go, relative to the keyer's cutoff (mark end + 1 dit). It also reports pauses inside letters and ignored touches, and suggests a slower or faster speed.
+- Squeezes (both sides closed) are shown neutrally and never count against the speed advice: they're the normal way to send C, K, R… Only the drill, which knows the intended letter, blames a squeeze, and only when the letter came out with more dit/dah switches than intended.
+- Keyer-mode aware. In Iambic B it finds elements sent from B's memory: the other side was touched during an element but not held at the cutoff.
+  - A touch carried over from before the previous element (e.g. dit side still closed as the dah starts → R instead of A) gets a note.
+  - Repeated ones get advice with a "Switch to Iambic A" button. The advice warns if the user also relies on quick taps, which A ignores.
+  - A press made and released during an element is normal B keying, so it's only shown as the verdict.
+  - In Iambic A, ignored touches say B would have sent them.
+
+## Conventions
+- Charts follow the dataviz skill palette (validated).
+- The firmware's serial tutor still exists for use from a serial monitor; the page has its own tutor.

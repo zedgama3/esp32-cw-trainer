@@ -1,0 +1,16 @@
+CONFIG_IDF_TARGET="esp32c6"
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+
+# 1 ms ticks so the keyer task can run every millisecond (default is 10 ms).
+CONFIG_FREERTOS_HZ=1000
+
+# Console on the C6's native USB port (Espressif 303a:1001 -> /dev/ttyACM0).
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# BLE link to the phone (NimBLE, one connection; the central role stays on for its GATT client, which the board uses to ask for a bigger MTU).
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
+CONFIG_BT_NIMBLE_ROLE_OBSERVER=n
+CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=247
+CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y

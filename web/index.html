@@ -1,0 +1,345 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later
+     Copyright (C) 2026 Jared Fowkes (K0JIN) -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CW Trainer</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <div class="brand">CW Trainer</div>
+  <div id="conn" class="pill off" role="status"><span class="dot"></span><span id="connText">Not connected</span></div>
+  <div class="spacer"></div>
+  <button id="btnBridge">Connect</button>
+  <button id="btnSerial" class="ghost" title="Direct USB from this browser (board attached to Windows, not WSL)">Web Serial</button>
+  <button id="btnBle" class="ghost" title="Bluetooth: no cable (Chrome on Android, or Chrome/Edge on a PC with Bluetooth)">Bluetooth</button>
+</header>
+
+<section class="settings" aria-label="Board settings">
+  <label id="presetWrap">Speed
+    <select id="setPreset" aria-describedby="presetDesc"></select>
+  </label>
+  <span class="custom-speed" id="customSpeed" hidden>
+    <span>Speed</span>
+    <label>Letters <input type="number" id="setWpm" min="5" max="40"></label>
+    <label title="Overall speed: letters at full speed, gaps stretched. 0 = off.">Overall <input type="number" id="setFarns" min="0" max="40"></label>
+    <span class="unit">WPM</span>
+  </span>
+  <label id="fsendWrap" hidden title="Farnsworth spacing expected in your sending (set separately in Settings)">My sending <input type="number" id="setFsendW" min="0" max="40"> <span class="unit">WPM</span></label>
+  <span class="preset-desc" id="presetDesc"></span>
+  <div class="spacer"></div>
+  <button class="ghost small" id="btnSettings" aria-haspopup="dialog">
+    <svg class="i-gear" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+    Settings
+  </button>
+  <span class="dit-note" id="ditNote"></span>
+</section>
+
+<nav class="tabs" role="tablist">
+  <button role="tab" data-tab="practice" class="on">Practice</button>
+  <button role="tab" data-tab="tutor">Tutor</button>
+  <button role="tab" data-tab="history">History</button>
+</nav>
+
+<div class="layout">
+<main>
+  <!-- ============ Practice ============ -->
+  <section id="tab-practice" class="tab on">
+    <div class="p-bar">
+      <button id="btnJust" class="ghost" aria-pressed="false" title="Send anything: it's shown, but nothing is scored or saved">Just send</button>
+      <button id="btnClearPractice" class="ghost" title="Clear the screen and start a fresh session">Clear</button>
+      <span class="p-note" id="pNote" aria-live="polite"></span>
+    </div>
+    <div class="card" data-fold="aim">
+      <div class="card-h">
+        <h2>Aim for</h2>
+        <span class="sub">Pick a letter (or type a word) and send it as many times as you like, at your own pace. Leave it empty to send freely.</span>
+      </div>
+      <div class="drill-top">
+        <input type="text" id="dTarget" maxlength="24" placeholder="e.g. K" autocomplete="off" spellcheck="false" aria-label="What you are aiming to send">
+        <button id="dHear" class="ghost">Hear it</button>
+        <button id="dClear" class="ghost">Free sending</button>
+        <span class="chips" id="dChips" aria-label="Your tutor letters"></span>
+      </div>
+      <div id="dStage" class="drill-stage"></div>
+    </div>
+
+    <div class="card counted" data-fold="spacing">
+      <div class="card-h">
+        <h2>Your spacing</h2>
+        <span class="sub">Where your last letter gap landed. The tall green mark is a perfect 3 dits; faint ticks are your previous gaps.</span>
+      </div>
+      <div id="gauge"></div>
+      <div class="g-text" id="gaugeText"></div>
+    </div>
+
+    <div class="card counted" id="keyCard" data-fold="keying">
+      <div class="card-h">
+        <h2>Your keying</h2>
+        <span class="sub">When you let go of the paddle at the end of each letter. The keyer sends another element if a side is still closed at the cutoff, 1 dit after the tone ends. Faint ticks are your previous letters.</span>
+      </div>
+      <div id="kGauge"></div>
+      <div class="g-text" id="kText"></div>
+      <div class="k-advice" id="kAdvice"></div>
+    </div>
+
+    <div class="card" data-fold="timing">
+      <div class="card-h">
+        <h2>Live timing</h2>
+        <div class="legend">
+          <span><i class="sw sw-you"></i>You</span>
+          <span><i class="sw sw-board"></i>Board playback</span>
+          <span class="raw-only"><i class="sw sw-contact"></i>Paddle contact</span>
+          <span class="raw-only"><i class="sw sw-squeeze"></i>Squeeze (both sides closed)</span>
+          <span><i class="sw sw-cutoff"></i>Cutoff</span>
+          <span class="zone-key"><i class="zk good"></i>On target, 2.5–3.5 dits</span>
+          <span class="zone-key"><i class="zk warn"></i>Rushed or long</span>
+        </div>
+      </div>
+      <div class="chartwrap"><canvas id="strip" height="200" aria-label="Timeline of your key presses and gaps, drawn to scale"></canvas></div>
+      <div class="decoded" id="decoded" aria-live="polite"><span class="hint">Send something with the paddle…</span></div>
+    </div>
+
+    <div class="tiles counted" id="tiles"></div>
+
+    <div class="card counted" data-fold="gaps">
+      <div class="card-h">
+        <h2>Gaps between letters, this session</h2>
+        <span class="sub">In dits. Aim for the green band around 3. Much shorter and two letters merge into one; over 4.6 it becomes a word gap.</span>
+      </div>
+      <div class="chartwrap"><canvas id="hist" height="240"></canvas><div class="tip" id="histTip"></div></div>
+    </div>
+  </section>
+
+  <!-- ============ Tutor ============ -->
+  <section id="tab-tutor" class="tab">
+    <div class="card">
+      <div class="tutor-top">
+        <label>Level <select id="tLevel"></select></label>
+        <label>Group <select id="tGroup"></select></label>
+        <span class="t-letters" id="tLetters"></span>
+        <div class="spacer"></div>
+        <button id="tStart">Start</button>
+        <button id="tReplay" class="ghost">Replay</button>
+        <button id="tSkip" class="ghost">Skip</button>
+      </div>
+      <div class="stage">
+        <div class="t-state" id="tState">Press Start. The board plays a letter; then you send it back.</div>
+        <div class="t-row" id="tTarget"></div>
+        <div class="t-msg" id="tMsg"></div>
+      </div>
+      <div class="t-score">
+        <span class="sub">Last 10</span>
+        <span id="tDots" class="dots"></span>
+        <span id="tScoreText" class="sub"></span>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-h"><h2>Your letters</h2><span class="sub">Accuracy across all tutor sessions</span></div>
+      <div class="letter-grid" id="tGrid"></div>
+    </div>
+  </section>
+
+  <!-- ============ History ============ -->
+  <section id="tab-history" class="tab">
+    <div class="card">
+      <div class="card-h">
+        <h2>Are you improving?</h2>
+        <span class="sub">One point per session (sessions under 10 letters are left out of the charts)</span>
+      </div>
+      <div class="multiples">
+        <div class="mini"><h3>Median letter gap <span class="sub">dits, aim for 3</span></h3><div class="chartwrap"><canvas id="hGap" height="180"></canvas><div class="tip"></div></div></div>
+        <div class="mini"><h3>Gaps on target <span class="sub">% between 2.5 and 3.5 dits, higher is better</span></h3><div class="chartwrap"><canvas id="hRushed" height="180"></canvas><div class="tip"></div></div></div>
+        <div class="mini"><h3>Tutor accuracy <span class="sub">% right</span></h3><div class="chartwrap"><canvas id="hTutor" height="180"></canvas><div class="tip"></div></div></div>
+        <div class="mini"><h3>Letters learned <span class="sub">tutor level</span></h3><div class="chartwrap"><canvas id="hLevel" height="180"></canvas><div class="tip"></div></div></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-h">
+        <h2>Sessions</h2>
+        <div class="spacer"></div>
+        <button class="ghost small" id="btnExport">Export JSON</button>
+        <button class="ghost small danger" id="btnClear">Clear history</button>
+      </div>
+      <div class="table-wrap">
+        <table id="hTable">
+          <thead><tr><th>Date</th><th>Length</th><th class="num">Letters</th><th class="num">Median gap</th><th class="num">On target</th><th class="num">Merged</th><th class="num">Drill</th><th class="num">Tutor</th><th class="num">Level</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+  <footer class="site-foot">
+    CW Trainer is free software under the <a href="https://www.gnu.org/licenses/agpl-3.0.html" rel="license">GNU AGPL v3.0 or later</a>.
+    <a href="https://github.com/zedgama3/esp32-cw-trainer">Source code and firmware</a>
+  </footer>
+</main>
+<aside class="ref" id="ref" aria-label="Morse code reference"></aside>
+</div>
+
+<dialog id="settingsDlg" class="modal" aria-labelledby="sdTitle">
+  <div class="modal-h">
+    <h2 id="sdTitle">Settings</h2>
+    <button class="ghost small" data-close aria-label="Close">✕</button>
+  </div>
+  <nav class="tabs sd-tabs" role="tablist">
+    <button role="tab" data-stab="general" class="on">General</button>
+    <button role="tab" data-stab="presets">Speed presets</button>
+    <button role="tab" data-stab="calc">Calculators</button>
+    <button role="tab" data-stab="diag">Diagnostics</button>
+  </nav>
+  <div class="modal-b">
+    <section class="stab on" id="stab-general">
+      <p class="sub">Saved on the board, so they follow it to any phone or computer.</p>
+      <div class="form">
+        <label for="setPitch">Pitch</label>
+        <div><input type="number" id="setPitch" min="300" max="1200" step="10"> <span class="unit">Hz</span><div class="sub">The sidetone note. 500–800 Hz is easiest on the ears for long sessions.</div></div>
+
+        <label for="setMode">Keyer</label>
+        <div><select id="setMode">
+            <option value="A">Iambic A</option>
+            <option value="B">Iambic B</option>
+            <option value="S">Straight key</option>
+          </select>
+          <button class="ghost small help-btn" id="btnKeyerHelp" aria-label="Keyer modes explained" title="Iambic A vs B, explained">?</button>
+          <div class="sub">Iambic A is the most forgiving while you learn.</div></div>
+
+        <span>Paddles</span>
+        <div><label class="chk"><input type="checkbox" id="setSwap"> Swap dit and dah</label><div class="sub">Normally dit is the thumb side. Left-handed operators often swap. In straight-key mode, this picks which side keys the tone.</div></div>
+
+        <span id="speedModeLbl">Speed</span>
+        <div role="radiogroup" aria-labelledby="speedModeLbl">
+          <label class="chk"><input type="radio" name="speedMode" value="presets"> Presets</label>
+          <label class="chk"><input type="radio" name="speedMode" value="manual"> Manual</label>
+          <div class="sub">Presets (recommended): pick from a list of sensible letter and overall speeds, edited under Speed presets. Manual: type the letter and overall speeds yourself.</div></div>
+
+        <span>Farnsworth</span>
+        <div><label class="chk" id="splitLbl"><input type="checkbox" id="setSplit"> Set my sending's spacing separately</label>
+          <div class="sub" id="splitNote"></div></div>
+      </div>
+    </section>
+
+    <section class="stab" id="stab-diag">
+      <h3>Display</h3>
+      <label class="chk"><input type="checkbox" id="setRaw"> Show raw paddle input</label>
+      <p class="sub">Adds the "Dit side" and "Dah side" lanes to Live timing: exactly when each side of the paddle was closed, where both were closed at once, and contact chatter. Saved in this browser.</p>
+
+      <h3>Data log</h3>
+      <label class="chk"><input type="checkbox" id="setLog"> Record everything sent to and from the board</label>
+      <p class="sub">Key and contact edges, letters, settings and the commands this page sends, each with the time. Kept in this tab until you download or clear it (reloading the page loses it). Download as JSON Lines to look at later or to share for troubleshooting.</p>
+      <div class="actions"><button class="ghost small" id="logDownload">Download log</button> <button class="ghost small danger" id="logClear">Clear</button> <span class="sub" id="logStatus"></span></div>
+
+      <h3>Self-test</h3>
+      <p>The board plays scripted paddle presses by pulling its own dit and dah pins low, exactly like the paddle does, and checks what the keyer and decoder make of them. It covers clean sending, contact bounce, letting go too late or too soon, squeezes, brushed contacts, letter gaps and straight-key timing. About 40 seconds; you'll hear it.</p>
+      <p class="sub"><b>Keep your hands off the paddle while it runs</b> (it can stay plugged in). Your settings are restored afterwards.</p>
+      <div class="actions"><button id="stRun">Run self-test</button></div>
+      <div class="st-bar" hidden><i id="stProg"></i></div>
+      <div class="g-text" id="stSummary"></div>
+      <div class="table-wrap"><table class="st-table"><thead><tr><th>Result</th><th>Case</th><th>Expected</th><th>Decoded</th></tr></thead><tbody id="stRows"></tbody></table></div>
+    </section>
+
+    <section class="stab" id="stab-calc">
+      <h3>Farnsworth to match my gaps</h3>
+      <p class="sub">If you leave long gaps between letters, stretch the expected gaps to match, so they count as letter gaps (on target is 2.5–3.5 dits) instead of being rushed, flagged as long, or turned into word spaces. Then shorten them a little at a time.</p>
+      <div class="form">
+        <label for="cfW">Letters</label>
+        <div><input type="number" id="cfW" min="5" max="40"> <span class="unit">WPM</span></div>
+        <label for="cfGap">My letter gap</label>
+        <div><input type="number" id="cfGap" min="0" step="0.1">
+          <select id="cfUnit" aria-label="Unit of my letter gap">
+            <option value="dit">dits at letter speed</option>
+            <option value="shown">dits as Live timing shows now</option>
+            <option value="ms">ms</option>
+          </select>
+          <div class="sub" id="cfUnitNote"></div></div>
+      </div>
+      <div class="calc-out" id="cfOut" aria-live="polite"></div>
+
+      <h3>Speed to timing</h3>
+      <div class="form">
+        <label for="ctW">Letters</label>
+        <div><input type="number" id="ctW" min="5" max="40"> <span class="unit">WPM</span></div>
+        <label for="ctF">Overall</label>
+        <div><input type="number" id="ctF" min="0" max="40"> <span class="unit">WPM</span><div class="sub">0 = no Farnsworth stretch.</div></div>
+      </div>
+      <div class="calc-out" id="ctOut" aria-live="polite"></div>
+
+      <h3>Dit length and WPM</h3>
+      <div class="form">
+        <label for="cdMs">1 dit</label>
+        <div><input type="number" id="cdMs" min="10" max="400" step="1"> <span class="unit">ms</span></div>
+        <label for="cdW">Speed</label>
+        <div><input type="number" id="cdW" min="1" max="120" step="0.1"> <span class="unit">WPM</span><div class="sub">Change either box; 1 dit = 1200 ÷ WPM ms (the PARIS standard).</div></div>
+      </div>
+
+      <h3>How long to send</h3>
+      <div class="form">
+        <label for="clText">Text</label>
+        <div><input type="text" id="clText" value="CQ CQ DE K0JIN K0JIN K" maxlength="200" class="wide"></div>
+        <label for="clW">Speed</label>
+        <div><input type="number" id="clW" min="5" max="40"> / <input type="number" id="clF" min="0" max="40" aria-label="Overall WPM"> <span class="unit">WPM letters / overall</span></div>
+      </div>
+      <div class="calc-out" id="clOut" aria-live="polite"></div>
+    </section>
+
+    <section class="stab" id="stab-presets">
+      <p class="sub">The choices in the Speed menu. <b>Letters</b> is how fast each letter sounds; <b>Overall</b> is the average speed once the gaps are stretched (Farnsworth). Keeping letters fairly fast and stretching the gaps helps you hear each letter as one sound instead of counting dits. Saved in this browser.</p>
+      <div class="preset-head" aria-hidden="true"><span>Name</span><span>Letters</span><span>Overall</span><span></span></div>
+      <div id="presetRows" class="preset-list"></div>
+      <div class="actions">
+        <button class="ghost small" id="btnAddPreset">Add preset</button>
+        <button class="ghost small" id="btnResetPresets">Reset to defaults</button>
+      </div>
+    </section>
+  </div>
+</dialog>
+
+<dialog id="keyerHelp" class="modal" aria-labelledby="khTitle">
+  <div class="modal-h">
+    <h2 id="khTitle">Keyer modes: Iambic A, Iambic B, straight key</h2>
+    <button class="ghost small" data-close aria-label="Close">✕</button>
+  </div>
+  <div class="modal-b">
+    <h3>The paddle</h3>
+    <p>Your paddle has two sides. <b>Hold the dit side</b> and the keyer sends dits, perfectly timed, for as long as you hold it. <b>Hold the dah side</b> and it sends dahs. You only decide <i>when to stop</i>; the keyer times every dit, dah and the 1-dit gap inside a letter for you.</p>
+    <p><b>Squeezing</b> (both sides at once) makes it alternate: dit-dah-dit-dah… starting with whichever side closed first (dit wins if both close together). That's what "iambic" means. Squeezing lets experienced ops send letters like C <span class="pt"><i class="dah"></i><i class="dit"></i><i class="dah"></i><i class="dit"></i></span> with one squeeze instead of four separate presses.</p>
+
+    <h3>A vs B: what happens when you let go</h3>
+    <p>The only difference is what the keyer does if you release the paddles while an element is still sounding, or if you tap the other side during an element.</p>
+    <ul>
+      <li><b>Iambic A</b> finishes the element that's sounding and stops. Only paddles that are <i>still held</i> when the next element is due count.</li>
+      <li><b>Iambic B</b> remembers that the other side was pressed during the element, and sends <b>one more</b> opposite element after it, even if you've already let go.</li>
+    </ul>
+    <table class="kh-table">
+      <thead><tr><th>You do this</th><th>Iambic A sends</th><th>Iambic B sends</th></tr></thead>
+      <tbody>
+        <tr><td>Squeeze (dah first), let go during the second dah</td><td><span class="pt"><i class="dah"></i><i class="dit"></i><i class="dah"></i></span> K</td><td><span class="pt"><i class="dah"></i><i class="dit"></i><i class="dah"></i><i class="dit"></i></span> C</td></tr>
+        <tr><td>Squeeze (dit first), let go during the dah</td><td><span class="pt"><i class="dit"></i><i class="dah"></i></span> A</td><td><span class="pt"><i class="dit"></i><i class="dah"></i><i class="dit"></i></span> R</td></tr>
+        <tr><td>Squeeze for R, but let go late (during the last dit)</td><td><span class="pt"><i class="dit"></i><i class="dah"></i><i class="dit"></i></span> R</td><td><span class="pt"><i class="dit"></i><i class="dah"></i><i class="dit"></i><i class="dah"></i></span> (not a letter)</td></tr>
+        <tr><td>Hold dah for O, thumb brushes dit for an instant mid-dah</td><td><span class="pt"><i class="dah"></i><i class="dah"></i><i class="dah"></i></span> O (ignored if you're off it before the next element)</td><td><span class="pt"><i class="dah"></i><i class="dah"></i><i class="dit"></i></span>… a dit gets added</td></tr>
+        <tr><td>Hold both the whole time for "O"</td><td colspan="2"><span class="pt"><i class="dit"></i><i class="dah"></i><i class="dit"></i><i class="dah"></i><i class="dit"></i></span> something like &lt;AR&gt; in both modes: dit wins, then they alternate</td></tr>
+      </tbody>
+    </table>
+    <p class="sub">Rule of thumb: in B you let go <i>one element early</i>; in A you hold until the last element has started.</p>
+
+    <h3>Which should I use?</h3>
+    <p><b>If you press one side at a time</b> (no squeezing), A and B behave almost the same. The difference only shows up when the two sides overlap.</p>
+    <p><b>As a beginner, use Iambic A</b> for now. It ignores brief accidental touches of the other side, as long as you're off it before the next element starts, and it never adds an element after you let go. Iambic B is the common default among experienced squeezers. Switching later is easy: it's just timing your release one element earlier.</p>
+    <p>Neither mode can fix a sustained overlap: if both sides are closed, both modes alternate. The fix is a light touch, with only the finger for the side you want moving.</p>
+
+    <h3>Straight key</h3>
+    <p>Only one contact is used, and the tone follows it exactly: you time every dit, dah and gap yourself, and the decoder adapts to your speed. It's for a real up-and-down straight key, or for using one paddle side as a straight key. Normally that's the dit contact (jack tip); with <b>Swap paddles</b> on, it's the dah contact (ring).</p>
+    <p class="sub">A straight key with a mono (2-contact) plug touches tip and sleeve only, and the jack's ring sits on the sleeve, so the ring always reads as pressed. Leave Swap off for a mono plug, or the tone will stay on.</p>
+
+    <h3>Swap paddles</h3>
+    <p>Swaps which side is dit and which is dah. Normally dit is the thumb side (jack tip) and dah is the finger side (ring); left-handed ops often swap.</p>
+  </div>
+</dialog>
+
+<div class="toast" id="toast" role="alert"><span id="toastMsg"></span><span class="toast-acts" id="toastActs"></span></div>
+<script src="app.js"></script>
+</body>
+</html>
