@@ -524,7 +524,10 @@ class BleTransport {
     }
     this.onLine = onLine;
     this.onStatus = onStatus;
-    this.dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [NUS] }] });
+    // Service AND name: other gadgets use the Nordic UART Service too (e.g. Rheem EcoNet
+    // modules), so the service alone lists them. The name (BLE_NAME in config.h) is in the
+    // scan response, which Chrome reads when scanning.
+    this.dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [NUS], namePrefix: 'CW Trainer' }] });
     this.dev.addEventListener('gattserverdisconnected', () => this.dropped());
     await this.open();
   }
@@ -1017,7 +1020,10 @@ function bindSettings() {
 // ======================================================================
 function fitCanvas(cv) {
   const dpr = window.devicePixelRatio || 1;
-  const w = cv.clientWidth, h = +cv.getAttribute('height');
+  // The height attribute is the CSS height from the HTML. Setting cv.height below rewrites that
+  // attribute, so remember the original once: re-reading it would multiply by dpr every frame.
+  if (!cv.dataset.h) cv.dataset.h = cv.getAttribute('height');
+  const w = cv.clientWidth, h = +cv.dataset.h;
   if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
     cv.width = Math.round(w * dpr);
     cv.height = Math.round(h * dpr);

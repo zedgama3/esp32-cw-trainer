@@ -439,3 +439,11 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .site-foot { margin-top: 28px; padding-top: 14px; border-top: 1px solid var(--border); color: var(--ink2); font-size: 12.5px; }
 .site-foot a { color: var(--ink2); margin-left: 6px; }
 #btnBridge[hidden] { display: none; }
+/* Phones: let the header wrap instead of pushing the connect buttons off-screen */
+@media (max-width: 600px) {
+  .bar { flex-wrap: wrap; row-gap: 8px; padding-left: 14px; padding-right: 14px; }
+  .brand { white-space: nowrap; }
+  .pill { flex: 1 1 auto; min-width: 0; }
+  .bar .spacer { display: none; }
+  .bar > button { flex: 1 1 auto; }
+}

@@ -25,4 +25,4 @@
 #define DEBOUNCE_MS      5     // lockout after each accepted edge
 #define LEDC_RES_BITS    8     // sidetone PWM resolution; 50% duty = square wave
 #define KEYER_PRIORITY  10     // FreeRTOS priority of the 1 ms keyer task
-#define BLE_NAME "CW Trainer"  // Bluetooth name the phone sees
+#define BLE_NAME "CW Trainer"  // Bluetooth name the phone sees; the page only lists names starting "CW Trainer"
