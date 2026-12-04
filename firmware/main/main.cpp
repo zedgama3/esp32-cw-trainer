@@ -15,7 +15,7 @@
 //                 Your sending uses the same value unless set apart with k.
 //   k <wpm> | k = Farnsworth expected in your sending, separate from f (decoder word
 //                 breaks and reported gaps use the stretched spacing); k = re-links to f
-//   p <300-1200>  sidetone pitch, Hz
+//   p <200-2000>  sidetone pitch, Hz
 //   m a|b|s       Iambic A, Iambic B, straight key (tip; ring when swapped)
 //   x             swap dit/dah paddles
 //   j             toggle the JSON line printed after each word
@@ -144,7 +144,7 @@ void toneInit() {
   t.duty_resolution = (ledc_timer_bit_t)LEDC_RES_BITS;
   t.timer_num = kLedcTimer;
   t.freq_hz = DEFAULT_PITCH_HZ;
-  t.clk_cfg = LEDC_USE_XTAL_CLK;  // 40 MHz keeps the divider in range for 300-1200 Hz
+  t.clk_cfg = LEDC_USE_XTAL_CLK;  // 40 MHz keeps the divider in range down to ~153 Hz at 8 bits
   ESP_ERROR_CHECK(ledc_timer_config(&t));
 
   ledc_channel_config_t c = {};

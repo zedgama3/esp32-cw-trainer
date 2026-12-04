@@ -1009,7 +1009,7 @@ function bindSettings() {
   num('setWpm', 'w', 5, 40);
   num('setFarns', 'f', 0, 40);
   num('setFsendW', 'k', 0, 40);
-  num('setPitch', 'p', 300, 1200);
+  num('setPitch', 'p', 200, 2000);
   $('setPreset').addEventListener('change', () => {
     const v = $('setPreset').value;
     const p = presets.list[+v];

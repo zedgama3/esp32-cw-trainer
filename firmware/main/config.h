@@ -18,8 +18,8 @@
 // ---- Limits ----
 #define MIN_WPM      5
 #define MAX_WPM     40
-#define MIN_PITCH  300
-#define MAX_PITCH 1200
+#define MIN_PITCH  200   // LEDC floor is ~153 Hz (40 MHz XTAL, 8-bit, divider <= 1023)
+#define MAX_PITCH 2000
 
 // ---- Misc ----
 #define DEBOUNCE_MS      5     // lockout after each accepted edge

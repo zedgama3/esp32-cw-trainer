@@ -18,7 +18,7 @@ and stops echoing. `o 0` (or a reset) returns to human-readable output.
 | `?` | report settings (`cfg`) |
 | `w <5-40>` | keyer WPM, also the character speed of playback |
 | `f <0-40>` | Farnsworth overall speed (0 = off): playback, and your sending while linked |
-| `p <300-1200>` | sidetone pitch, Hz |
+| `p <200-2000>` | sidetone pitch, Hz |
 | `m a` / `m b` / `m s` | Iambic A / Iambic B / straight key |
 | `x` | toggle paddle swap |
 | `k <0-40>` / `k =` | Farnsworth for your sending, unlinked from `f` / link it back to `f` (saved) |
