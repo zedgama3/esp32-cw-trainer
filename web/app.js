@@ -1839,6 +1839,7 @@ const tutor = {
   heard: false,     // the example has played this round
   hintShown: false, revealed: false, hintArmed: false, hintTimer: null, exTimer: null,
   sent: [], res: [], listenT: 0, lastT: 0, timer: null,
+  rounds: 0, seenAt: {},   // rounds presented this page load, and the round each letter last came up (for pick())
   slip: null,       // what you sent before correcting yourself this round (a wrong try, or anything before <HH>)
 
   load() {
@@ -1923,6 +1924,20 @@ const tutor = {
     if (out.length) this.save();
     return out;
   },
+  // A letter for a regular round, weighted toward weak letters: by stage (new 6, learning 4, familiar 2,
+  // known 1; a miss steps a letter back, so misses count too), doubled as it goes unseen for 2 rounds per letter.
+  // With one new letter and nine known ones the new letter comes up about 40% of the time.
+  weight(c) {
+    const L = this.level, last = this.seenAt[c];
+    const gap = last === undefined ? 2 * L : this.rounds - last;
+    return [6, 4, 2, 1][this.stage(c)] * (1 + Math.min(1, gap / (2 * L)));
+  },
+  pick() {
+    const ls = this.letters(), w = ls.map((c) => this.weight(c));
+    let r = Math.random() * w.reduce((a, b) => a + b, 0);
+    for (let i = 0; i < ls.length; i++) if ((r -= w[i]) < 0) return ls[i];
+    return ls[ls.length - 1];
+  },
   clearTimers() { clearTimeout(this.timer); clearTimeout(this.hintTimer); clearTimeout(this.exTimer); },
 
   start() {
@@ -1964,10 +1979,10 @@ const tutor = {
       this.target = [this.newest()];
     } else {
       this.isIntro = false;
-      const known = this.letters();
-      this.target = Array.from({ length: this.group }, () =>
-        Math.random() < 0.4 ? this.newest() : known[Math.floor(Math.random() * known.length)]);
+      this.target = Array.from({ length: this.group }, () => this.pick());
     }
+    this.rounds++;
+    for (const c of this.target) this.seenAt[c] = this.rounds;
     this.present();
   },
   // A new attempt at this.target. A new letter's intro rounds always play it: you can't learn it otherwise.
