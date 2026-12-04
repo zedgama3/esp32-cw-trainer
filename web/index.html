@@ -138,6 +138,7 @@
         <span class="sub">Last 10</span>
         <span id="tDots" class="dots"></span>
         <span id="tScoreText" class="sub"></span>
+        <button id="tNext" class="small" hidden title="Add the next letter now"></button>
       </div>
     </div>
     <div class="card">
@@ -334,6 +335,19 @@
           </select>
           <span class="inline" id="tStreakLbl">until right <select id="tStreak"></select></span>
           <div class="sub">Drill: each missed letter comes up on its own until you send it right that many times in a row, then a missed group comes back once more. Drill rounds don't count toward the next letter. Skip ends a drill.</div></div>
+
+        <label for="tAdvance">Next letter</label>
+        <div><select id="tAdvance">
+            <option value="auto">Add it when I'm ready</option>
+            <option value="prompt">Ask me when I'm ready</option>
+            <option value="manual">I'll change Level myself</option>
+          </select>
+          <span class="inline" id="tReadyLbl">ready when <select id="tReady">
+            <option value="score">9 of the last 10 are right</option>
+            <option value="familiar">9 of 10, and every letter familiar</option>
+            <option value="known">9 of 10, and every letter known</option>
+          </select></span>
+          <div class="sub">Only regular rounds count toward the 9 of 10 (not drills, corrections or a new letter's intro). Familiar and known are the stages on the letter grid: 6 right in a row makes a letter familiar, 5 more known, and a miss steps it back one. They're tracked even with Help set to Fixed. Ask shows an "Add" button beside the score; it stays until you add the letter or change Level.</div></div>
 
         <label for="tWait">Next one</label>
         <div><select id="tWait"></select> <span class="unit">after a right answer</span>

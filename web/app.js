@@ -1808,8 +1808,12 @@ const TUTOR_OPTS = {
   exampleDelay: [1, 2, 3, 5, 8, 10],
   hints: ['show', 'delay', 'hide'],            // the dit/dah rhythm under each letter: shown / after hintDelay s of your turn / never
   hintDelay: [1, 2, 3, 5, 8, 10],
+  advance: ['auto', 'prompt', 'manual'],       // the next letter once you're ready: added for you / offered with a button / you change Level yourself
+  ready: ['score', 'familiar', 'known'],       // ready = 9 of the last 10 right, and (familiar/known) every letter at least at that smart stage
 };
-const TUTOR_DEFAULTS = { smart: 'on', miss: 'drill', streak: 3, wait: 0.6, example: 'play', exampleDelay: 3, hints: 'show', hintDelay: 3 };
+const TUTOR_DEFAULTS = { smart: 'on', miss: 'drill', streak: 3, wait: 0.6, example: 'play', exampleDelay: 3, hints: 'show', hintDelay: 3,
+  advance: 'auto', ready: 'familiar' };
+const TUTOR_READY_STAGE = { score: 0, familiar: 2, known: 3 };
 // Smart help: each letter climbs a stage after `up` right in a row, and drops one on a miss.
 const TUTOR_STAGES = [
   { name: 'new', example: 'play', hints: 'show', up: 3 },
@@ -1819,6 +1823,7 @@ const TUTOR_STAGES = [
 ];
 const tutor = {
   level: 2, group: 2, stats: {},   // stats[letter] = {n, ok, lv: smart stage, run: right in a row at this stage}
+  readyAt: 0,       // advance 'prompt': the level at which you became ready (the offer stays until the level changes)
   ...TUTOR_DEFAULTS,
   st: 'off', target: [], isIntro: false, intro: 0, fails: 0, retry: false,
   fix: null,        // drilling after a miss: {queue: letters still to drill, group: the missed group or null, run: right in a row}
@@ -1831,6 +1836,7 @@ const tutor = {
     try { Object.assign(this, JSON.parse(localStorage.getItem(TSTORE)) || {}); } catch { /* ignore */ }
     this.level = Math.min(KOCH.length, Math.max(2, this.level | 0));
     this.group = Math.min(5, Math.max(1, this.group | 0));
+    this.readyAt |= 0;
     for (const [k, vals] of Object.entries(TUTOR_OPTS)) {
       if (!vals.includes(this[k])) this[k] = TUTOR_DEFAULTS[k];
     }
@@ -1843,12 +1849,26 @@ const tutor = {
     }
   },
   save() {
-    const o = { level: this.level, group: this.group, stats: this.stats };
+    const o = { level: this.level, group: this.group, stats: this.stats, readyAt: this.readyAt };
     for (const k of Object.keys(TUTOR_OPTS)) o[k] = this[k];
     localStorage.setItem(TSTORE, JSON.stringify(o));
   },
   letters() { return KOCH.slice(0, this.level).split(''); },
   newest() { return KOCH[this.level - 1]; },
+  // Readiness for the next letter: 9 of the last 10 counted rounds right, and no letter below the stage `ready` asks for.
+  scoreMet() { return this.res.length === 10 && this.res.filter(Boolean).length >= 9; },
+  behind() { return this.letters().filter((c) => this.stage(c) < TUTOR_READY_STAGE[this.ready]); },
+  isReady() { return this.level < KOCH.length && this.scoreMet() && !this.behind().length; },
+  offered() { return this.advance === 'prompt' && this.readyAt === this.level && this.level < KOCH.length; },
+  // The offer's button (advance 'prompt'): add the next letter now.
+  addNext() {
+    if (this.level >= KOCH.length) return;
+    this.level++;
+    this.res = [];
+    this.readyAt = 0;
+    this.save();
+    if (this.st !== 'off') { this.clearTimers(); this.start(); } else { this.introduce(); renderTutor(); }
+  },
   // Rhythms in messages (intro, feedback): left out only when hints are hidden for good.
   rhOn() { return this.smart === 'on' || this.hints !== 'hide'; },
   rh(c) { return this.rhOn() ? ` · ${rhythm(MORSE[c])}` : ''; },
@@ -2087,14 +2107,18 @@ const tutor = {
       this.res.push(ok);
       if (this.res.length > 10) this.res.shift();
       session.addTutor(ok, this.level);
-      const good = this.res.filter(Boolean).length;
-      if (ok && this.res.length === 10 && good >= 9 && this.level < KOCH.length) {
-        this.level++;
-        this.res = [];
-        const c = this.newest();
-        html += `<br><span class="levelup">Level up! New letter: ${esc(c)}${this.rh(c)}</span>`;
-        this.intro = 3;
-        pause = Math.max(2600, waitMs);
+      if (ok && this.advance !== 'manual' && (this.advance === 'auto' || this.readyAt !== this.level) && this.isReady()) {
+        if (this.advance === 'auto') {
+          this.level++;
+          this.res = [];
+          const c = this.newest();
+          html += `<br><span class="levelup">Level up! New letter: ${esc(c)}${this.rh(c)}</span>`;
+          this.intro = 3;
+          pause = Math.max(2600, waitMs);
+        } else {
+          this.readyAt = this.level;
+          html += `<br><span class="levelup">Ready for the next letter, ${esc(KOCH[this.level])}. Add it below when you like.</span>`;
+        }
       }
     }
 
@@ -2178,6 +2202,19 @@ function renderTarget(T, S, judged = false) {
   row.innerHTML = parts.join('');
 }
 
+// The line beside the last-10 dots: the score and what adds the next letter.
+function scoreText(good) {
+  const n = tutor.res.length, score = n ? `${good}/${n} right` : '';
+  const join = (t) => (score ? `${score} · ${t}` : t);
+  if (tutor.level >= KOCH.length) return join('all letters added');
+  if (tutor.advance === 'manual') return join('change Level when you want the next letter');
+  if (tutor.offered()) return join(`ready for ${KOCH[tutor.level]}`);
+  const behind = tutor.behind();
+  if (tutor.scoreMet() && behind.length) return join(`still to reach ${tutor.ready}: ${behind.join(' ')}`);
+  const rule = '9 of 10 right' + (tutor.ready === 'score' ? '' : `, with every letter ${tutor.ready},`);
+  return join(`${rule} ${tutor.advance === 'auto' ? 'adds' : 'offers'} the next letter`);
+}
+
 function renderTutor() {
   if (typeof drill !== 'undefined' && $('dChips')) { renderDrill(); renderRef(); }
   const lv = $('tLevel');
@@ -2212,15 +2249,22 @@ function renderTutor() {
     const r = tutor.res[i];
     return r === undefined ? '<i></i>' : r ? '<i class="ok" title="right">✓</i>' : '<i class="no" title="wrong">✕</i>';
   }).join('');
-  $('tScoreText').textContent = tutor.res.length ? `${good}/${tutor.res.length} right · 9 of 10 adds the next letter` : '9 of 10 right adds the next letter';
+  $('tAdvance').value = tutor.advance;
+  $('tReady').value = tutor.ready;
+  $('tReadyLbl').hidden = tutor.advance === 'manual';
+  $('tScoreText').textContent = scoreText(good);
+  const nx = $('tNext');
+  nx.hidden = !tutor.offered();
+  if (!nx.hidden) nx.textContent = `Add ${KOCH[tutor.level]}`;
 
+  const showStage = smart || (tutor.advance !== 'manual' && tutor.ready !== 'score');
   $('tGrid').innerHTML = KOCH.split('').map((c, i) => {
     const s = tutor.stats[c];
     const pct = s && s.n ? Math.round((100 * s.ok) / s.n) : null;
     return `<div class="lg ${i < tutor.level ? '' : 'locked'}"><div class="l">${esc(c)}</div><div class="r">${rhythm(MORSE[c])}</div>
       <div class="meter"><i style="width:${pct ?? 0}%"></i></div>
       <div class="n">${pct === null ? (i < tutor.level ? 'not tried yet' : 'locked') : `${pct}% of ${s.n}`}</div>
-      ${smart && i < tutor.level ? `<div class="n stage s${tutor.stage(c)}">${TUTOR_STAGES[tutor.stage(c)].name}</div>` : ''}</div>`;
+      ${showStage && i < tutor.level ? `<div class="n stage s${tutor.stage(c)}">${TUTOR_STAGES[tutor.stage(c)].name}</div>` : ''}</div>`;
   }).join('');
 }
 
@@ -2231,11 +2275,13 @@ function bindTutor() {
   $('tLevel').addEventListener('change', () => {
     tutor.level = +$('tLevel').value;
     tutor.res = [];
+    tutor.readyAt = 0;
     tutor.save();
     if (tutor.st !== 'off') { clearTimeout(tutor.timer); tutor.start(); } else renderTutor();
   });
   $('tGroup').addEventListener('change', () => { tutor.group = +$('tGroup').value; tutor.save(); renderTutor(); });
   $('tOptions').addEventListener('click', () => openSettings('tutor'));
+  $('tNext').addEventListener('click', () => tutor.addNext());
   const opt = (id, key, num) => $(id).addEventListener('change', () => {
     tutor[key] = num ? +$(id).value : $(id).value;
     if (key === 'miss' && tutor.miss !== 'drill') tutor.fix = null;
@@ -2253,6 +2299,7 @@ function bindTutor() {
   opt('tSmart', 'smart'); opt('tMiss', 'miss'); opt('tStreak', 'streak', true); opt('tWait', 'wait', true);
   opt('tExample', 'example'); opt('tExampleDelay', 'exampleDelay', true);
   opt('tHints', 'hints'); opt('tHintDelay', 'hintDelay', true);
+  opt('tAdvance', 'advance'); opt('tReady', 'ready');
 }
 
 // ======================================================================
