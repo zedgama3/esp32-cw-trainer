@@ -1808,17 +1808,26 @@ const TUTOR_OPTS = {
   exampleDelay: [1, 2, 3, 5, 8, 10],
   hints: ['show', 'delay', 'hide'],            // the dit/dah rhythm under each letter: shown / after hintDelay s of your turn / never
   hintDelay: [1, 2, 3, 5, 8, 10],
+  pace: ['quick', 'normal', 'slow', 'slower'],  // how much it takes for a letter to climb the smart stages (TUTOR_PACES)
   advance: ['auto', 'prompt', 'manual'],       // the next letter once you're ready: added for you / offered with a button / you change Level yourself
   ready: ['score', 'familiar', 'known'],       // ready = 9 of the last 10 right, and (familiar/known) every letter at least at that smart stage
 };
 const TUTOR_DEFAULTS = { smart: 'on', miss: 'drill', streak: 3, wait: 0.6, example: 'play', exampleDelay: 3, hints: 'show', hintDelay: 3,
-  advance: 'auto', ready: 'familiar' };
+  pace: 'normal', advance: 'auto', ready: 'familiar' };
+// Right answers in a row to climb out of new / learning / familiar, and the days away after which a
+// letter drops back a stage when you start the tutor (0: never).
+const TUTOR_PACES = {
+  quick: { up: [1, 1, 2], fade: 0 },
+  normal: { up: [3, 3, 5], fade: 14 },
+  slow: { up: [5, 5, 10], fade: 3 },
+  slower: { up: [8, 8, 15], fade: 1 },
+};
 const TUTOR_READY_STAGE = { score: 0, familiar: 2, known: 3 };
 // Smart help: each letter climbs a stage after `up` right in a row, and drops one on a miss.
 const TUTOR_STAGES = [
-  { name: 'new', example: 'play', hints: 'show', up: 3 },
-  { name: 'learning', example: 'delay', hints: 'show', up: 3 },
-  { name: 'familiar', example: 'off', hints: 'delay', up: 5 },
+  { name: 'new', example: 'play', hints: 'show' },
+  { name: 'learning', example: 'delay', hints: 'show' },
+  { name: 'familiar', example: 'off', hints: 'delay' },
   { name: 'known', example: 'off', hints: 'hide' },
 ];
 const tutor = {
@@ -1894,11 +1903,25 @@ const tutor = {
       s.lv--;
       return this.smart === 'on' ? ['the example plays first again', 'the hint shows right away again', 'the hint is back, after a wait'][s.lv] : '';
     }
-    const st = TUTOR_STAGES[s.lv];
-    if (st.up === undefined || ++s.run < st.up) return '';
+    const up = TUTOR_PACES[this.pace].up[s.lv];
+    if (up === undefined || ++s.run < up) return '';
     s.lv++;
     s.run = 0;
     return this.smart === 'on' ? ['', 'the example now waits for you', 'no example, and the hint waits', 'known: no hint'][s.lv] : '';
+  },
+  // After a break (the pace's `fade` days since a letter was last sent), each letter you have drops back one stage.
+  fade() {
+    const days = TUTOR_PACES[this.pace].fade, out = [];
+    if (!days) return out;
+    const now = Date.now();
+    for (const c of this.letters()) {
+      const s = this.stats[c];
+      if (!s || !s.lv || !s.t || now - s.t < days * 864e5) continue;
+      s.lv--; s.run = 0; s.t = now;   // one step per break, not one per start
+      out.push(c);
+    }
+    if (out.length) this.save();
+    return out;
   },
   clearTimers() { clearTimeout(this.timer); clearTimeout(this.hintTimer); clearTimeout(this.exTimer); },
 
@@ -1907,6 +1930,8 @@ const tutor = {
     this.res = [];
     this.fix = null;
     this.introduce();
+    const faded = this.fade();
+    if (faded.length) $('tMsg').innerHTML += ` <span class="t-stage">Welcome back: ${faded.map(esc).join(' ')} ${faded.length === 1 ? 'gets' : 'get'} a bit more help after the break.</span>`;
     this.st = 'pause';
     this.next();
     renderTutor();
@@ -2090,15 +2115,24 @@ const tutor = {
       }
     }
 
-    const notes = [];
+    // Stages move once per round per letter (a letter twice in a group counts once; any miss of it is a miss).
+    // Drill rounds repeat a letter back to back, which shows short-term memory, so a right one there doesn't climb.
+    const notes = [], seen = {};
     T.forEach((c, i) => {
       const s = (this.stats[c] ||= { n: 0, ok: 0 });
       const right = !!S[i] && S[i].c === c && S.length === T.length;
       s.n++;
+      s.t = Date.now();
       if (right && !fixed) s.ok++;
-      const note = fixed ? ((s.run = 0), '') : this.climb(c, right);
-      if (note) notes.push(`${esc(c)}: ${note}`);
+      seen[c] = (seen[c] ?? true) && right;
     });
+    for (const [c, right] of Object.entries(seen)) {
+      const s = this.stats[c];
+      if (fixed || (this.fix && right)) { if (fixed) s.run = 0; continue; }
+      if (this.fix) { s.run = 0; continue; }   // a miss while drilling: the first miss already stepped it back
+      const note = this.climb(c, right);
+      if (note) notes.push(`${esc(c)}: ${note}`);
+    }
 
     const waitMs = this.wait * 1000;
     let pause = ok ? waitMs : Math.max(1400, waitMs);
@@ -2202,6 +2236,12 @@ function renderTarget(T, S, judged = false) {
   row.innerHTML = parts.join('');
 }
 
+function paceText() {
+  const { up, fade } = TUTOR_PACES[tutor.pace];
+  return `${up[0]} right in a row makes a letter learning, ${up[1]} more familiar, ${up[2]} more known.`
+    + (fade ? ` After ${fade === 1 ? 'a day' : `${fade} days`} away from a letter, it drops back a stage.` : ' Breaks don\'t step letters back.');
+}
+
 // The line beside the last-10 dots: the score and what adds the next letter.
 function scoreText(good) {
   const n = tutor.res.length, score = n ? `${good}/${n} right` : '';
@@ -2249,6 +2289,8 @@ function renderTutor() {
     const r = tutor.res[i];
     return r === undefined ? '<i></i>' : r ? '<i class="ok" title="right">✓</i>' : '<i class="no" title="wrong">✕</i>';
   }).join('');
+  $('tPace').value = tutor.pace;
+  $('tPaceText').textContent = paceText();
   $('tAdvance').value = tutor.advance;
   $('tReady').value = tutor.ready;
   $('tReadyLbl').hidden = tutor.advance === 'manual';
@@ -2299,7 +2341,7 @@ function bindTutor() {
   opt('tSmart', 'smart'); opt('tMiss', 'miss'); opt('tStreak', 'streak', true); opt('tWait', 'wait', true);
   opt('tExample', 'example'); opt('tExampleDelay', 'exampleDelay', true);
   opt('tHints', 'hints'); opt('tHintDelay', 'hintDelay', true);
-  opt('tAdvance', 'advance'); opt('tReady', 'ready');
+  opt('tPace', 'pace'); opt('tAdvance', 'advance'); opt('tReady', 'ready');
 }
 
 // ======================================================================

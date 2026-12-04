@@ -308,7 +308,7 @@
             <option value="on">Smart: less help as I learn each letter</option>
             <option value="off">Fixed: set below</option>
           </select>
-          <div class="sub">Smart: each letter starts <b>new</b> (example first, hint shown). 3 right in a row makes it <b>learning</b> (the example plays only if you haven't started), 3 more <b>familiar</b> (no example, the hint waits), 5 more <b>known</b> (no hint). A miss steps it back one. Replay always plays; the stages show on the letter grid.</div></div>
+          <div class="sub">Smart: each letter starts <b>new</b> (example first, hint shown), then becomes <b>learning</b> (the example plays only if you haven't started), <b>familiar</b> (no example, the hint waits) and <b>known</b> (no hint), at the pace set below. A miss steps it back one. Replay always plays; the stages show on the letter grid.</div></div>
 
         <label for="tExample">Example</label>
         <div><select id="tExample">
@@ -336,6 +336,15 @@
           <span class="inline" id="tStreakLbl">until right <select id="tStreak"></select></span>
           <div class="sub">Drill: each missed letter comes up on its own until you send it right that many times in a row, then a missed group comes back once more. Drill rounds don't count toward the next letter. Skip ends a drill.</div></div>
 
+        <label for="tPace">Learning pace</label>
+        <div><select id="tPace">
+            <option value="quick">Quick: I already know Morse</option>
+            <option value="normal">Normal</option>
+            <option value="slow">Slow</option>
+            <option value="slower">Slower: I'm brand new</option>
+          </select>
+          <div class="sub"><span id="tPaceText"></span> Only regular rounds count: a right answer while drilling, or after correcting yourself, doesn't move a letter up. The stages drive the smart help and the "familiar"/"known" choices for the next letter.</div></div>
+
         <label for="tAdvance">Next letter</label>
         <div><select id="tAdvance">
             <option value="auto">Add it when I'm ready</option>
@@ -347,7 +356,7 @@
             <option value="familiar">9 of 10, and every letter familiar</option>
             <option value="known">9 of 10, and every letter known</option>
           </select></span>
-          <div class="sub">Only regular rounds count toward the 9 of 10 (not drills, corrections or a new letter's intro). Familiar and known are the stages on the letter grid: 6 right in a row makes a letter familiar, 5 more known, and a miss steps it back one. They're tracked even with Help set to Fixed. Ask shows an "Add" button beside the score; it stays until you add the letter or change Level.</div></div>
+          <div class="sub">Only regular rounds count toward the 9 of 10 (not drills, corrections or a new letter's intro). Familiar and known are the stages on the letter grid, set by the learning pace above. They're tracked even with Help set to Fixed. Ask shows an "Add" button beside the score; it stays until you add the letter or change Level.</div></div>
 
         <label for="tWait">Next one</label>
         <div><select id="tWait"></select> <span class="unit">after a right answer</span>
