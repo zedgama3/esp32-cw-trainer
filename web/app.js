@@ -1808,12 +1808,14 @@ const TUTOR_OPTS = {
   exampleDelay: [1, 2, 3, 5, 8, 10],
   hints: ['show', 'delay', 'hide'],            // the dit/dah rhythm under each letter: shown / after hintDelay s of your turn / never
   hintDelay: [1, 2, 3, 5, 8, 10],
+  missEx: ['try', 'play'],                      // after a miss and while drilling: you try first (example after missDelay s) / the usual example
+  missDelay: [2, 3, 5, 8, 10, 15],
   pace: ['quick', 'normal', 'slow', 'slower'],  // how much it takes for a letter to climb the smart stages (TUTOR_PACES)
   advance: ['auto', 'prompt', 'manual'],       // the next letter once you're ready: added for you / offered with a button / you change Level yourself
   ready: ['score', 'familiar', 'known'],       // ready = 9 of the last 10 right, and (familiar/known) every letter at least at that smart stage
 };
 const TUTOR_DEFAULTS = { smart: 'on', miss: 'drill', streak: 3, wait: 0.6, example: 'play', exampleDelay: 3, hints: 'show', hintDelay: 3,
-  pace: 'normal', advance: 'auto', ready: 'familiar' };
+  missEx: 'try', missDelay: 5, pace: 'normal', advance: 'auto', ready: 'familiar' };
 // Right answers in a row to climb out of new / learning / familiar, and the days away after which a
 // letter drops back a stage when you start the tutor (0: never).
 const TUTOR_PACES = {
@@ -1841,6 +1843,8 @@ const tutor = {
   sent: [], res: [], listenT: 0, lastT: 0, timer: null,
   rounds: 0, seenAt: {},   // rounds presented this page load, and the round each letter last came up (for pick())
   slip: null,       // what you sent before correcting yourself this round (a wrong try, or anything before <HH>)
+  afterMiss: null,  // the letters of a round you just missed: the next round with one of them lets you try first
+  tryFirst: false,  // this round started with your turn because of a miss (missEx = 'try')
 
   load() {
     try { Object.assign(this, JSON.parse(localStorage.getItem(TSTORE)) || {}); } catch { /* ignore */ }
@@ -1996,6 +2000,13 @@ const tutor = {
     this.revealed = false;
     renderTarget(this.target, null);
     const ex = this.exampleMode();
+    // After a miss (and through a drill) you usually know the letter and the key got away from you:
+    // let you try again first, and play the example only if you haven't started after missDelay s.
+    const missed = this.afterMiss;
+    this.afterMiss = null;
+    this.tryFirst = !sound && !this.isIntro && this.missEx === 'try' && ex !== 'off'
+      && (!!this.fix || !!missed?.some((c) => this.target.includes(c)));
+    if (this.tryFirst) { this.turn(); this.armExample(this.missDelay); return; }
     if (sound || this.isIntro || ex === 'play') { this.play(); return; }
     this.turn();
     if (ex === 'delay') this.armExample();
@@ -2012,7 +2023,7 @@ const tutor = {
     this.st = 'listening';
     this.sent = [];
     this.listenT = this.lastT = performance.now();
-    const say = this.heard ? 'Your turn: send it back' : 'Your turn: send it';
+    const say = this.heard ? 'Your turn: send it back' : this.tryFirst ? 'Try it again' : 'Your turn: send it';
     $('tState').textContent = this.fix ? `${this.fixState()} · your turn` : say;
     $('tState').className = 't-state turn';
     if (!this.hintArmed) this.armHint();
@@ -2028,7 +2039,7 @@ const tutor = {
     if (this.st === 'listening') { clearTimeout(this.exTimer); this.play(); }
     else if (this.st === 'pause') this.present(true);
   },
-  skip() { if (this.st !== 'off') { this.clearTimers(); this.fix = null; this.msg(''); this.next(); } },
+  skip() { if (this.st !== 'off') { this.clearTimers(); this.fix = null; this.afterMiss = null; this.msg(''); this.next(); } },
 
   onPlayDone() {
     if (this.st !== 'playing') return;
@@ -2048,7 +2059,7 @@ const tutor = {
   },
   // Example = 'delay': play it if you haven't started sending after exampleDelay seconds.
   // Not while the paddle is in use (starting playback would cut off an element).
-  armExample() {
+  armExample(sec = this.exampleDelay) {
     clearTimeout(this.exTimer);
     const fire = () => {
       if (this.st !== 'listening' || this.sent.length) return;
@@ -2056,7 +2067,7 @@ const tutor = {
       if (performance.now() - lastKey < 1500) { this.exTimer = setTimeout(fire, 500); return; }
       this.play();
     };
-    this.exTimer = setTimeout(fire, this.exampleDelay * 1000);
+    this.exTimer = setTimeout(fire, sec * 1000);
   },
   onChar(L) {
     if (this.st !== 'listening') return;
@@ -2151,6 +2162,7 @@ const tutor = {
 
     const waitMs = this.wait * 1000;
     let pause = ok ? waitMs : Math.max(1400, waitMs);
+    this.afterMiss = ok ? null : [...T];
     const counted = !this.isIntro && !this.fix && !fixed;   // drill rounds and corrections don't count toward the next letter
     if (counted) {
       this.res.push(ok);
@@ -2185,10 +2197,15 @@ const tutor = {
     this.st = 'pause';
     $('tState').textContent = this.fix ? this.fixState() : ok ? 'Nice.' : this.retry ? 'Listen again…' : 'Next one…';
     $('tState').className = 't-state';
-    this.timer = setTimeout(() => {
+    // The next round waits until your hand has been off the paddle for a moment, so it doesn't
+    // start (or play its example) while you're still keying.
+    const go = () => {
       if (this.st !== 'pause') return;
+      const lastKey = clock.offset === null ? -Infinity : tl.lastActivity + clock.offset;
+      if (performance.now() - lastKey < 1000) { this.timer = setTimeout(go, 250); return; }
       if (this.retry) { this.retry = false; this.present(); } else this.next();
-    }, pause);
+    };
+    this.timer = setTimeout(go, pause);
   },
 
   // A self-corrected answer: no new drill, but a drill round has to be clean to count.
@@ -2280,6 +2297,7 @@ function renderTutor() {
     for (const s of TUTOR_OPTS.wait) $('tWait').add(new Option(s === 0 ? 'right away' : `${s} s`, s));
     for (const s of TUTOR_OPTS.exampleDelay) $('tExampleDelay').add(new Option(`${s} s`, s));
     for (const s of TUTOR_OPTS.hintDelay) $('tHintDelay').add(new Option(`${s} s`, s));
+    for (const s of TUTOR_OPTS.missDelay) $('tMissDelay').add(new Option(`${s} s`, s));
   }
   lv.value = tutor.level;
   $('tGroup').value = tutor.group;
@@ -2287,6 +2305,9 @@ function renderTutor() {
   $('tStreak').value = tutor.streak;
   $('tStreakLbl').hidden = tutor.miss !== 'drill';
   $('tWait').value = tutor.wait;
+  $('tMissEx').value = tutor.missEx;
+  $('tMissDelay').value = tutor.missDelay;
+  $('tMissDelayLbl').hidden = tutor.missEx !== 'try';
   const smart = tutor.smart === 'on';
   $('tSmart').value = tutor.smart;
   $('tExample').value = tutor.example;
@@ -2356,6 +2377,7 @@ function bindTutor() {
   opt('tSmart', 'smart'); opt('tMiss', 'miss'); opt('tStreak', 'streak', true); opt('tWait', 'wait', true);
   opt('tExample', 'example'); opt('tExampleDelay', 'exampleDelay', true);
   opt('tHints', 'hints'); opt('tHintDelay', 'hintDelay', true);
+  opt('tMissEx', 'missEx'); opt('tMissDelay', 'missDelay', true);
   opt('tPace', 'pace'); opt('tAdvance', 'advance'); opt('tReady', 'ready');
 }
 

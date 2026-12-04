@@ -336,6 +336,14 @@
           <span class="inline" id="tStreakLbl">until right <select id="tStreak"></select></span>
           <div class="sub">Drill: each missed letter comes up on its own until you send it right that many times in a row, then a missed group comes back once more. Drill rounds don't count toward the next letter. Skip ends a drill.</div></div>
 
+        <label for="tMissEx">After a miss</label>
+        <div><select id="tMissEx">
+            <option value="try">Let me try again first</option>
+            <option value="play">Play the example as usual</option>
+          </select>
+          <span class="inline" id="tMissDelayLbl">example after <select id="tMissDelay"></select></span>
+          <div class="sub">Most misses are the key getting away from you, not forgetting the letter. Try first: the next round (and every drill round) starts with your turn, and the example plays only if you haven't started sending by then. Replay plays it any time. Either way, the next round waits until you've been off the paddle for a second.</div></div>
+
         <label for="tPace">Learning pace</label>
         <div><select id="tPace">
             <option value="quick">Quick: I already know Morse</option>
