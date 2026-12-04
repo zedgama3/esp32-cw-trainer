@@ -41,5 +41,6 @@ The training page: live timing strip, gap histogram, in-browser tutor, history i
 - A round: `present()` → `play()` (example) and/or `turn()` (your turn). Sending during the example breaks in: the board stops playback and sends `pd` with `brk`.
 
 ## Conventions
+- The open tab is the URL hash (`#tutor`, `#history`; none for Practice), set with `history.replaceState` in `showTab()`, so a refresh keeps it without adding Back entries.
 - Charts follow the dataviz skill palette (validated).
 - The firmware's serial tutor still exists for use from a serial monitor; the page has its own tutor.

@@ -2378,12 +2378,19 @@ function bindHistory() {
 // ======================================================================
 // Boot
 // ======================================================================
+// The open tab is in the address bar (#tutor, #history; Practice has none), so a refresh keeps it.
+function showTab(name) {
+  const b = document.querySelector(`.tabs button[data-tab="${name}"]`) || document.querySelector('.tabs button[data-tab]');
+  name = b.dataset.tab;
+  document.querySelectorAll('.tabs button[data-tab]').forEach((x) => x.classList.toggle('on', x === b));
+  document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.id === 'tab-' + name));
+  const hash = name === 'practice' ? '' : '#' + name;
+  if (location.hash !== hash) history.replaceState(null, '', location.pathname + location.search + hash);
+  drawHist(); renderTutor(); renderHistory();
+}
 function bindTabs() {
-  document.querySelectorAll('.tabs button[data-tab]').forEach((b) => b.addEventListener('click', () => {
-    document.querySelectorAll('.tabs button[data-tab]').forEach((x) => x.classList.toggle('on', x === b));
-    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.id === 'tab-' + b.dataset.tab));
-    drawHist(); renderTutor(); renderHistory();
-  }));
+  document.querySelectorAll('.tabs button[data-tab]').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+  addEventListener('hashchange', () => showTab(location.hash.slice(1)));
 }
 
 function frame() {
@@ -2397,6 +2404,7 @@ function boot() {
   tutor.load();
   bindTabs(); bindSettings(); bindHistHover(); bindTutor(); bindDrill(); bindRef(); bindHelp(); bindHistory(); bindSelfTest(); bindDiagnostics();
   bindFolds();
+  if (location.hash) showTab(location.hash.slice(1));
   showVersion(); showCfg(); renderTiles(); drawHist(); renderGauge(); renderKeying(); renderTutor();
   $('btnBridge').addEventListener('click', () => connectWith(BridgeTransport));
   $('btnSerial').addEventListener('click', () => connectWith(SerialTransport));
