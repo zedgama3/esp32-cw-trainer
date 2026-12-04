@@ -358,6 +358,9 @@ h3 { font-size: 13.5px; margin: 0 0 6px; font-weight: 600; }
 .lg .meter i { display: block; height: 100%; background: var(--series-board); border-radius: 2px; }
 .lg .n { font-size: 11.5px; color: var(--ink2); margin-top: 3px; font-variant-numeric: tabular-nums; }
 .lg.locked { opacity: 0.45; }
+.lg .stage { display: inline-block; margin-top: 4px; padding: 0 7px; border-radius: 999px; border: 1px solid var(--border); }
+.lg .stage.s3 { background: var(--band-good); color: var(--good-text); border-color: transparent; }
+.t-msg .t-stage { font-size: 13px; color: var(--ink2); }
 
 /* ---------- history ---------- */
 .multiples { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 22px 28px; }

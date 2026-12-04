@@ -1800,6 +1800,7 @@ function bindDrill() {
 const TSTORE = 'cw.tutor.v1';
 // Tutor options (Settings → Tutor), saved with the level and stats.
 const TUTOR_OPTS = {
+  smart: ['on', 'off'],                        // on: example and hint follow each letter's stage (TUTOR_STAGES); off: the two settings below
   miss: ['drill', 'retry'],                    // drill: a missed letter is drilled alone until right `streak` times in a row
   streak: [1, 2, 3, 4, 5],
   wait: [0, 0.3, 0.6, 1, 1.5, 2, 3],           // seconds after a right answer before the next one plays
@@ -1808,14 +1809,21 @@ const TUTOR_OPTS = {
   hints: ['show', 'delay', 'hide'],            // the dit/dah rhythm under each letter: shown / after hintDelay s of your turn / never
   hintDelay: [1, 2, 3, 5, 8, 10],
 };
-const TUTOR_DEFAULTS = { miss: 'drill', streak: 3, wait: 0.6, example: 'play', exampleDelay: 3, hints: 'show', hintDelay: 3 };
+const TUTOR_DEFAULTS = { smart: 'on', miss: 'drill', streak: 3, wait: 0.6, example: 'play', exampleDelay: 3, hints: 'show', hintDelay: 3 };
+// Smart help: each letter climbs a stage after `up` right in a row, and drops one on a miss.
+const TUTOR_STAGES = [
+  { name: 'new', example: 'play', hints: 'show', up: 3 },
+  { name: 'learning', example: 'delay', hints: 'show', up: 3 },
+  { name: 'familiar', example: 'off', hints: 'delay', up: 5 },
+  { name: 'known', example: 'off', hints: 'hide' },
+];
 const tutor = {
-  level: 2, group: 2, stats: {},   // stats[letter] = {n, ok}
+  level: 2, group: 2, stats: {},   // stats[letter] = {n, ok, lv: smart stage, run: right in a row at this stage}
   ...TUTOR_DEFAULTS,
   st: 'off', target: [], isIntro: false, intro: 0, fails: 0, retry: false,
   fix: null,        // drilling after a miss: {queue: letters still to drill, group: the missed group or null, run: right in a row}
   heard: false,     // the example has played this round
-  hint: true, hintArmed: false, hintTimer: null, exTimer: null,
+  hintShown: false, revealed: false, hintArmed: false, hintTimer: null, exTimer: null,
   sent: [], res: [], listenT: 0, lastT: 0, timer: null,
 
   load() {
@@ -1825,6 +1833,13 @@ const tutor = {
     for (const [k, vals] of Object.entries(TUTOR_OPTS)) {
       if (!vals.includes(this[k])) this[k] = TUTOR_DEFAULTS[k];
     }
+    // Stats saved before smart help: start each letter at a stage that fits its record.
+    for (const s of Object.values(this.stats)) {
+      if (s.lv !== undefined) continue;
+      const pct = s.n ? s.ok / s.n : 0;
+      s.lv = s.n >= 20 && pct >= 0.9 ? 3 : s.n >= 10 && pct >= 0.8 ? 2 : s.ok >= 3 ? 1 : 0;
+      s.run = 0;
+    }
   },
   save() {
     const o = { level: this.level, group: this.group, stats: this.stats };
@@ -1833,7 +1848,37 @@ const tutor = {
   },
   letters() { return KOCH.slice(0, this.level).split(''); },
   newest() { return KOCH[this.level - 1]; },
-  rh(c) { return this.hints === 'hide' ? '' : ` · ${rhythm(MORSE[c])}`; },
+  // Rhythms in messages (intro, feedback): left out only when hints are hidden for good.
+  rhOn() { return this.smart === 'on' || this.hints !== 'hide'; },
+  rh(c) { return this.rhOn() ? ` · ${rhythm(MORSE[c])}` : ''; },
+  stage(c) { return (this.stats[c] && this.stats[c].lv) || 0; },
+  // What the Example and hint settings come to for this target / letter.
+  exampleMode() {
+    if (this.smart !== 'on') return this.example;
+    return TUTOR_STAGES[Math.min(...this.target.map((c) => this.stage(c)))].example;
+  },
+  hintMode(c) { return this.smart === 'on' ? TUTOR_STAGES[this.stage(c)].hints : this.hints; },
+  showsHint(c) {
+    if (this.revealed) return this.rhOn();
+    const m = this.hintMode(c);
+    return m === 'show' || (m === 'delay' && this.hintShown);
+  },
+  // Smart help: move letter c up or down a stage. Returns a note for the message, or ''.
+  climb(c, right) {
+    const s = (this.stats[c] ||= { n: 0, ok: 0 });
+    s.lv ||= 0; s.run ||= 0;
+    if (!right) {
+      s.run = 0;
+      if (s.lv === 0) return '';
+      s.lv--;
+      return this.smart === 'on' ? ['the example plays first again', 'the hint shows right away again', 'the hint is back, after a wait'][s.lv] : '';
+    }
+    const st = TUTOR_STAGES[s.lv];
+    if (st.up === undefined || ++s.run < st.up) return '';
+    s.lv++;
+    s.run = 0;
+    return this.smart === 'on' ? ['', 'the example now waits for you', 'no example, and the hint waits', 'known: no hint'][s.lv] : '';
+  },
   clearTimers() { clearTimeout(this.timer); clearTimeout(this.hintTimer); clearTimeout(this.exTimer); },
 
   start() {
@@ -1885,11 +1930,13 @@ const tutor = {
     this.sent = [];
     this.heard = false;
     this.hintArmed = false;
-    this.hint = this.hints === 'show';
+    this.hintShown = false;
+    this.revealed = false;
     renderTarget(this.target, null);
-    if (sound || this.isIntro || this.example === 'play') { this.play(); return; }
+    const ex = this.exampleMode();
+    if (sound || this.isIntro || ex === 'play') { this.play(); return; }
     this.turn();
-    if (this.example === 'delay') this.armExample();
+    if (ex === 'delay') this.armExample();
   },
   play() {
     clearTimeout(this.exTimer);
@@ -1925,15 +1972,15 @@ const tutor = {
     if (this.st !== 'playing') return;
     this.turn();
   },
-  // Hints = 'delay': show the rhythm once it's been your turn for hintDelay seconds.
+  // Hint 'delay' (for any letter): show the rhythm once it's been your turn for hintDelay seconds.
   armHint() {
     clearTimeout(this.hintTimer);
     this.hintArmed = true;
-    this.hint = this.hints === 'show';
-    if (this.hints !== 'delay') return;
+    this.hintShown = false;
+    if (!this.target.some((c) => this.hintMode(c) === 'delay')) return;
     this.hintTimer = setTimeout(() => {
       if (this.st !== 'listening') return;
-      this.hint = true;
+      this.hintShown = true;
       renderTarget(this.target, this.sent);
     }, this.hintDelay * 1000);
   },
@@ -1969,10 +2016,10 @@ const tutor = {
     const ok = S.length === T.length && S.every((s, i) => s.c === T[i]);
     const want = T.map((c) => MORSE[c]).join(''), got = S.map((s) => s.p).join('');
     const spacing = !ok && want === got;   // right dits and dahs, split in the wrong places
-    const showRh = this.hints !== 'hide';
+    const showRh = this.rhOn();
     clearTimeout(this.hintTimer);
     clearTimeout(this.exTimer);
-    this.hint = showRh;
+    this.revealed = true;
     let html = ok ? '<span class="ok">✓ Correct.</span>' : '<span class="no">✗ Not quite.</span>';
 
     const rushed = S.slice(1).filter((s) => s.gap >= 0 && s.gap < SHORT).length;
@@ -2000,10 +2047,14 @@ const tutor = {
       }
     }
 
+    const notes = [];
     T.forEach((c, i) => {
       const s = (this.stats[c] ||= { n: 0, ok: 0 });
+      const right = !!S[i] && S[i].c === c && S.length === T.length;
       s.n++;
-      if (S[i] && S[i].c === c && S.length === T.length) s.ok++;
+      if (right) s.ok++;
+      const note = this.climb(c, right);
+      if (note) notes.push(`${esc(c)}: ${note}`);
     });
 
     const waitMs = this.wait * 1000;
@@ -2024,6 +2075,7 @@ const tutor = {
       }
     }
 
+    if (notes.length) html += `<br><span class="t-stage">${notes.join(' · ')}.</span>`;
     if (this.miss === 'drill') html += this.drillStep(ok, T, missed);
     else if (ok) this.retry = false;
     else if (++this.fails < 2) { this.retry = true; html += ' Try again.'; }
@@ -2085,7 +2137,7 @@ function renderTarget(T, S, judged = false) {
     }
     const got = S && S[i] ? S[i].c : '';
     const cls = judged ? (got === c && S.length === T.length ? 'ok' : 'no') : '';
-    parts.push(`<div class="t-letter ${cls}"><div class="big">${esc(c)}</div><div class="rh">${tutor.hint ? rhythm(MORSE[c]) : '&nbsp;'}</div>
+    parts.push(`<div class="t-letter ${cls}"><div class="big">${esc(c)}</div><div class="rh">${tutor.showsHint(c) ? rhythm(MORSE[c]) : '&nbsp;'}</div>
       <div class="got">${got ? `you: ${esc(got)}` : '&nbsp;'}</div></div>`);
   });
   if (S && S.length > T.length) {
@@ -2111,12 +2163,16 @@ function renderTutor() {
   $('tStreak').value = tutor.streak;
   $('tStreakLbl').hidden = tutor.miss !== 'drill';
   $('tWait').value = tutor.wait;
+  const smart = tutor.smart === 'on';
+  $('tSmart').value = tutor.smart;
   $('tExample').value = tutor.example;
+  $('tExample').hidden = $('tHints').hidden = smart;
+  for (const el of document.querySelectorAll('.t-smartnote')) el.hidden = !smart;
   $('tExampleDelay').value = tutor.exampleDelay;
-  $('tExampleDelayLbl').hidden = tutor.example !== 'delay';
+  $('tExampleDelayLbl').hidden = !smart && tutor.example !== 'delay';
   $('tHints').value = tutor.hints;
   $('tHintDelay').value = tutor.hintDelay;
-  $('tHintDelayLbl').hidden = tutor.hints !== 'delay';
+  $('tHintDelayLbl').hidden = !smart && tutor.hints !== 'delay';
   $('tLetters').textContent = tutor.letters().join(' ');
   $('tStart').textContent = tutor.st === 'off' ? 'Start' : 'Stop';
   const good = tutor.res.filter(Boolean).length;
@@ -2131,7 +2187,8 @@ function renderTutor() {
     const pct = s && s.n ? Math.round((100 * s.ok) / s.n) : null;
     return `<div class="lg ${i < tutor.level ? '' : 'locked'}"><div class="l">${esc(c)}</div><div class="r">${rhythm(MORSE[c])}</div>
       <div class="meter"><i style="width:${pct ?? 0}%"></i></div>
-      <div class="n">${pct === null ? (i < tutor.level ? 'not tried yet' : 'locked') : `${pct}% of ${s.n}`}</div></div>`;
+      <div class="n">${pct === null ? (i < tutor.level ? 'not tried yet' : 'locked') : `${pct}% of ${s.n}`}</div>
+      ${smart && i < tutor.level ? `<div class="n stage s${tutor.stage(c)}">${TUTOR_STAGES[tutor.stage(c)].name}</div>` : ''}</div>`;
   }).join('');
 }
 
@@ -2150,18 +2207,18 @@ function bindTutor() {
   const opt = (id, key, num) => $(id).addEventListener('change', () => {
     tutor[key] = num ? +$(id).value : $(id).value;
     if (key === 'miss' && tutor.miss !== 'drill') tutor.fix = null;
-    if ((key === 'hints' || key === 'hintDelay') && tutor.st === 'listening') {   // apply to the letter on screen now
+    if ((key === 'hints' || key === 'hintDelay' || key === 'smart') && tutor.st === 'listening') {   // apply to the letter on screen now
       tutor.armHint();
       renderTarget(tutor.target, tutor.sent);
     }
-    if ((key === 'example' || key === 'exampleDelay') && tutor.st === 'listening' && !tutor.heard) {
+    if ((key === 'example' || key === 'exampleDelay' || key === 'smart') && tutor.st === 'listening' && !tutor.heard) {
       clearTimeout(tutor.exTimer);
-      if (tutor.example === 'delay') tutor.armExample();
+      if (tutor.exampleMode() === 'delay') tutor.armExample();
     }
     tutor.save();
     renderTutor();
   });
-  opt('tMiss', 'miss'); opt('tStreak', 'streak', true); opt('tWait', 'wait', true);
+  opt('tSmart', 'smart'); opt('tMiss', 'miss'); opt('tStreak', 'streak', true); opt('tWait', 'wait', true);
   opt('tExample', 'example'); opt('tExampleDelay', 'exampleDelay', true);
   opt('tHints', 'hints'); opt('tHintDelay', 'hintDelay', true);
 }

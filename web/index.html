@@ -302,13 +302,20 @@
     <section class="stab" id="stab-tutor">
       <p class="sub">How the Tutor tab drills you. Saved in this browser.</p>
       <div class="form">
+        <label for="tSmart">Help</label>
+        <div><select id="tSmart">
+            <option value="on">Smart: less help as I learn each letter</option>
+            <option value="off">Fixed: set below</option>
+          </select>
+          <div class="sub">Smart: each letter starts <b>new</b> (example first, hint shown). 3 right in a row makes it <b>learning</b> (the example plays only if you haven't started), 3 more <b>familiar</b> (no example, the hint waits), 5 more <b>known</b> (no hint). A miss steps it back one. Replay always plays; the stages show on the letter grid.</div></div>
+
         <label for="tExample">Example</label>
         <div><select id="tExample">
             <option value="play">Play it first</option>
             <option value="delay">Play it if I haven't started</option>
             <option value="off">Don't play it</option>
           </select>
-          <span class="inline" id="tExampleDelayLbl">after <select id="tExampleDelay"></select></span>
+          <span class="inline" id="tExampleDelayLbl"><span class="t-smartnote">When it waits:</span> after <select id="tExampleDelay"></select></span>
           <div class="sub">The board sending the target before your turn. With a delay or off, the letters are shown and you send them straight away; Replay still plays the example. A new letter is always played the first few times. Sending while it plays stops it.</div></div>
 
         <label for="tHints">Dit/dah hint</label>
@@ -317,7 +324,7 @@
             <option value="delay">Show after a delay</option>
             <option value="hide">Hide</option>
           </select>
-          <span class="inline" id="tHintDelayLbl">after <select id="tHintDelay"></select></span>
+          <span class="inline" id="tHintDelayLbl"><span class="t-smartnote">When it waits:</span> after <select id="tHintDelay"></select></span>
           <div class="sub">The rhythm under each letter, like "dah-dah". The delay counts from the start of your turn. Hide also leaves it out of the feedback.</div></div>
 
         <label for="tMiss">On a miss</label>
