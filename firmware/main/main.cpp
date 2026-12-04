@@ -42,6 +42,7 @@
 #include "driver/gpio.h"
 #include "driver/ledc.h"
 #include "driver/usb_serial_jtag_vfs.h"
+#include "esp_app_desc.h"
 #include "esp_err.h"
 #include "esp_random.h"
 #include "esp_timer.h"
@@ -643,7 +644,10 @@ void handleCommand(const char* line) {
       if (v == 1) {
         if (g_tutor.active()) { stopPlayback(); g_tutor.stop(); }
         g_web = true;
-        outf("\n{\"t\":\"hello\",\"fw\":\"cw-trainer\",\"proto\":1}\n");
+        const esp_app_desc_t* app = esp_app_get_description();
+        // ver: the git commit the firmware was built from (from git describe; -dirty = uncommitted changes).
+        outf("\n{\"t\":\"hello\",\"fw\":\"cw-trainer\",\"proto\":1,\"ver\":\"%s\",\"built\":\"%s %s\"}\n",
+             app->version, app->date, app->time);
       } else {
         g_web = false;
         outf("\nWeb mode off.\n");
@@ -795,7 +799,8 @@ extern "C" void app_main(void) {
   g_edges = xQueueCreate(160, sizeof(Edge));
   xQueueOverwrite(g_settings, &g_cfg);
 
-  outf("\nCW trainer ready. Type ? and Enter for settings, e to start the tutor.\n");
+  outf("\nCW trainer ready (firmware %s). Type ? and Enter for settings, e to start the tutor.\n",
+       esp_app_get_description()->version);
   printSettings();
   outFlush();
 

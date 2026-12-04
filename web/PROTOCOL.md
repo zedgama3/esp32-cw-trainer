@@ -28,7 +28,7 @@ and stops echoing. `o 0` (or a reset) returns to human-readable output.
 ## Board → page (`t` = type)
 | `t` | Fields | When |
 |---|---|---|
-| `hello` | `fw`, `proto` | after `o 1` |
+| `hello` | `fw`, `proto`, `ver` (firmware's git commit, from `git describe`; `-dirty` = built with uncommitted changes), `built` (build date and time) | after `o 1` |
 | `cfg` | `wpm`, `farns`, `pitch`, `mode` (`A`/`B`/`S`), `swap`, `fsend` (Farnsworth in effect for your sending; equals `farns` while linked), `flink` (0/1), `gk` (gap scale for your sending: 1, or the stretch when `fsend` is 1..`wpm`-1) | after `o 1`, `?`, or a setting change |
 | `err` | `s` (message) | bad command or value |
 | `k` | `d` (1 = tone on, 0 = off), `s` (`k` = you, `p` = playback), `ts` (ms since boot) | every sidetone edge |

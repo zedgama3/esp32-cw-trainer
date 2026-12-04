@@ -1,4 +1,4 @@
 idf_component_register(
   SRCS "main.cpp" "keyer.cpp" "decoder.cpp" "morse.cpp" "player.cpp" "tutor.cpp" "selftest.cpp" "ble.cpp" "out.cpp"
   INCLUDE_DIRS "."
-  REQUIRES bt esp_driver_gpio esp_hw_support esp_driver_ledc esp_driver_usb_serial_jtag esp_timer nvs_flash vfs)
+  REQUIRES esp_app_format bt esp_driver_gpio esp_hw_support esp_driver_ledc esp_driver_usb_serial_jtag esp_timer nvs_flash vfs)

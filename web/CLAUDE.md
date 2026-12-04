@@ -14,7 +14,7 @@ The training page: live timing strip, gap histogram, in-browser tutor, history i
 - Pitch, keyer and swap live in the Settings dialog and are saved on the board.
 - **Keep the screen on while connected** (`awake`, Screen Wake Lock; `prefs.awake`, default on, saved in `cw.ui.v1`). Re-requested on `visibilitychange`, since the browser drops the lock when the page is hidden.
 - **Calculators** (`calc` in `app.js`): Farnsworth from a measured gap, timing from speed, dit ↔ WPM, time to send. `calc.gkOf` must stay the same formula as `farnsworthGapScale()` in `firmware/main/player.cpp`. Its "Use" buttons send `w`/`f` (or `k` when sending is split).
-- **Diagnostics**: the self-test, the raw contact lanes (`prefs.raw`) and a data log of every line in/out (in memory, downloadable as JSONL; `prefs.log`). Both prefs are saved in `cw.ui.v1`.
+- **Diagnostics**: the versions (page: `<meta name="cw-version">`, `dev` in the repo and stamped with the commit by web-k0jin's `tools/sync-cw-trainer.sh`; firmware: `ver`/`built` from `hello`), the self-test, the raw contact lanes (`prefs.raw`) and a data log of every line in/out (in memory, downloadable as JSONL; `prefs.log`). Both prefs are saved in `cw.ui.v1`.
 
 ## Practice tab
 - Top bar:

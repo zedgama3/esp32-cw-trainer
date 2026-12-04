@@ -602,6 +602,18 @@ function setStatus(kind, text) {
   $('conn').className = 'pill ' + kind;
   $('connText').textContent = text;
   awake.sync();
+  showVersion();
+}
+
+// Settings → Diagnostics → Version. The page's commit comes from <meta name="cw-version">
+// (stamped when published; "dev" in a working copy); the board's from its hello.
+function showVersion() {
+  const v = document.querySelector('meta[name="cw-version"]')?.content || 'dev';
+  $('verPage').textContent = v === 'dev' ? 'dev (local working copy)' : v;
+  const h = board.hello;
+  $('verFw').textContent = !h ? (conn.up ? 'waiting for the board…' : 'connect to the board to see it')
+    : !h.ver ? 'not reported (firmware too old to say)'
+      : `${h.ver}${h.built ? ` · built ${h.built.replace(/\s+/g, ' ')}` : ''} · protocol ${h.proto}${conn.up ? '' : ' (last connected)'}`;
 }
 
 // Keep the screen on while connected (Screen Wake Lock; Settings → General, prefs.awake).
@@ -647,6 +659,7 @@ async function connectWith(T) {
 // ======================================================================
 const board = {
   cfg: { wpm: 20, farns: 8, pitch: 600, mode: 'B', swap: 0 },
+  hello: null,   // the board's hello: fw, proto, ver (git commit), built
   get ditMs() { return 1200 / this.cfg.wpm; },
   get gk() { return this.cfg.gk > 0 ? this.cfg.gk : 1; },
   get unitMs() { return this.ditMs * this.gk; },   // one stretched dit, ms
@@ -676,6 +689,7 @@ function onLine(line) {
       setStatus(m.up ? 'on' : 'wait', m.up ? 'Connected (bridge)' : `Bridge running, waiting for ${m.port}`);
       break;
     case 'hello':
+      board.hello = m;
       setStatus('on', conn.t?.name === 'bridge' ? 'Connected (bridge)' : 'Connected (Web Serial)');
       break;
     case 'cfg':
@@ -2269,7 +2283,7 @@ function boot() {
   tutor.load();
   bindTabs(); bindSettings(); bindHistHover(); bindTutor(); bindDrill(); bindRef(); bindHelp(); bindHistory(); bindSelfTest(); bindDiagnostics();
   bindFolds();
-  showCfg(); renderTiles(); drawHist(); renderGauge(); renderKeying(); renderTutor();
+  showVersion(); showCfg(); renderTiles(); drawHist(); renderGauge(); renderKeying(); renderTutor();
   $('btnBridge').addEventListener('click', () => connectWith(BridgeTransport));
   $('btnSerial').addEventListener('click', () => connectWith(SerialTransport));
   $('btnBle').addEventListener('click', () => connectWith(BleTransport));

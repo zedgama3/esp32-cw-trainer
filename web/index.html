@@ -6,6 +6,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CW Trainer</title>
+<!-- The page's git commit: tools/sync-cw-trainer.sh in web-k0jin replaces "dev" when it publishes. -->
+<meta name="cw-version" content="dev">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -244,6 +246,13 @@
     </section>
 
     <section class="stab" id="stab-diag">
+      <h3>Version</h3>
+      <dl class="versions">
+        <dt>Page</dt><dd id="verPage"></dd>
+        <dt>Board firmware</dt><dd id="verFw"></dd>
+      </dl>
+      <p class="sub">Include these when reporting a problem.</p>
+
       <h3>Display</h3>
       <label class="chk"><input type="checkbox" id="setRaw"> Show raw paddle input</label>
       <p class="sub">Adds the "Dit side" and "Dah side" lanes to Live timing: exactly when each side of the paddle was closed, where both were closed at once, and contact chatter. Saved in this browser.</p>

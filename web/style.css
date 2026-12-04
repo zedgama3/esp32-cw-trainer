@@ -453,3 +453,8 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   .bar .spacer { display: none; }
   .bar > button { flex: 1 1 auto; }
 }
+
+/* Settings → Diagnostics → Version */
+.versions { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0 0 6px; }
+.versions dt { color: var(--ink2); }
+.versions dd { margin: 0; font: 600 14px ui-monospace, Consolas, monospace; }
