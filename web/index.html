@@ -126,6 +126,24 @@
         <button id="tReplay" class="ghost">Replay</button>
         <button id="tSkip" class="ghost">Skip</button>
       </div>
+      <details class="t-opts">
+        <summary>Options</summary>
+        <div class="t-opts-b">
+          <label>When I miss a letter <select id="tMiss">
+            <option value="drill">Drill it until I get it</option>
+            <option value="retry">One retry, then move on</option>
+          </select></label>
+          <label id="tStreakLbl">Drill until right <select id="tStreak"></select></label>
+          <label>After a right answer, next one <select id="tWait"></select></label>
+          <label>Hints (dit/dah) <select id="tHints">
+            <option value="show">Show</option>
+            <option value="delay">Show after a delay</option>
+            <option value="hide">Hide</option>
+          </select></label>
+          <label id="tHintDelayLbl">Show hints after <select id="tHintDelay"></select></label>
+          <p class="sub">Drill: a missed letter is played on its own until you send it right the number of times in a row set here, then a missed group comes back once more. Drill rounds don't count toward the next letter. Sending while the example plays stops it. Saved in this browser.</p>
+        </div>
+      </details>
       <div class="stage">
         <div class="t-state" id="tState">Press Start. The board plays a letter; then you send it back.</div>
         <div class="t-row" id="tTarget"></div>

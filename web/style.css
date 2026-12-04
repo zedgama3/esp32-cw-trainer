@@ -91,7 +91,7 @@ button.danger { color: var(--crit); }
 }
 .settings label { display: inline-flex; align-items: center; gap: 7px; }
 .settings input[type="number"] { width: 64px; }
-.settings input, .settings select, .tutor-top select {
+.settings input, .settings select, .tutor-top select, .t-opts select {
   background: var(--page); border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px;
   color: var(--ink); font-variant-numeric: tabular-nums;
 }
@@ -317,6 +317,12 @@ h3 { font-size: 13.5px; margin: 0 0 6px; font-weight: 600; }
 /* ---------- tutor ---------- */
 .tutor-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; color: var(--ink2); }
 .tutor-top label { display: inline-flex; align-items: center; gap: 7px; }
+.t-opts { margin-top: 10px; color: var(--ink2); }
+.t-opts summary { cursor: pointer; font-size: 14px; width: max-content; }
+.t-opts-b { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; padding: 10px 0 2px; }
+.t-opts-b label { display: inline-flex; align-items: center; gap: 7px; }
+.t-opts-b label[hidden] { display: none; }
+.t-opts-b .sub { flex-basis: 100%; margin: 0; }
 .t-letters { font: 600 14px ui-monospace, Consolas, monospace; color: var(--ink); letter-spacing: 0.12em; }
 .stage { text-align: center; padding: 26px 8px 18px; min-height: 270px; }
 .t-state { color: var(--ink2); font-size: 15px; min-height: 22px; }

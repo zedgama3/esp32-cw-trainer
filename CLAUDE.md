@@ -41,7 +41,7 @@ These are the rules Claude Code follows in this repo. They apply to human contri
 
 ## Layout and commands
 - ESP-IDF project: `firmware/` (`main/` holds the code; `sdkconfig.defaults` sets the target, 1 ms ticks and the USB console). Build and flash steps are in `README.md`.
-- Tasks: the `keyer` task (every 1 ms, high priority) must never block. It sends decoder output to the `console` task through a queue. Settings and text to play flow the other way through length-1 queues. During playback the paddles are ignored. The tutor lives in the console task.
+- Tasks: the `keyer` task (every 1 ms, high priority) must never block. It sends decoder output to the `console` task through a queue. Settings and text to play flow the other way through length-1 queues. During playback a new paddle press stops the playback (break-in) and is keyed normally; a side already held when playback started counts only after it's let go. The tutor lives in the console task.
 - Keep `keyer.*`, `decoder.*`, `morse.*` (shared table), `player.*` (text → Morse, Farnsworth), `tutor.*` (echo tutor), `selftest.*` (scripted paddle cases) and `debounce.h` free of ESP-IDF calls. Run `./test/run.sh` (desktop g++ tests) after changing them.
 - The board is plugged into the C6's **native USB** (303a:1001, `/dev/ttyACM0` in WSL via usbipd), so the console is USB-Serial/JTAG.
 - Phase 2 testing: the desktop (Chrome on Windows) stands in for the Android phone. The same page should later work on Android.

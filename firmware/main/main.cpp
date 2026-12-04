@@ -86,7 +86,7 @@ struct Event {
   float gap;
   CwDecoder::Word word;
   int16_t st;      // SelfTest: case index; -1 = started, -2 = finished, -3 = aborted
-  uint8_t st_ok;   // SelfTest: case passed / number passed (finished)
+  uint8_t st_ok;   // SelfTest: case passed / number passed (finished); PlayDone: 1 = paddle break-in
   char st_got[24]; // SelfTest: decoded text
 };
 
@@ -355,23 +355,13 @@ void keyerTask(void*) {
       continue;
     }
 
-    // Playback (paddles ignored; the decoder sees silence, not our own sending).
-    if (player.busy()) {
-      setTone(player.update(now), 'p', now);
-      decoder.update(now, false);
-      if (!player.busy()) {
-        Event e = {};
-        e.type = Event::PlayDone;
-        xQueueSend(g_events, &e, 0);
-      }
-      xTaskDelayUntil(&last, 1);
-      continue;
-    }
-
+    // Paddles are read every tick, even during playback, so a press can break in.
     bool t = tip.update(gpio_get_level((gpio_num_t)PIN_DIT) == 0, now);
     bool r = ring.update(gpio_get_level((gpio_num_t)PIN_DAH) == 0, now);
     bool swap = cur.swap && stIdx < 0;     // the self-test drives the pins unswapped
     bool dit = swap ? r : t, dah = swap ? t : r;
+    // A side newly closed (a straight key only keys with the dit side).
+    bool pressed = (dit && !lastDit) || (dah && !lastDah && keyer.mode() != KeyerMode::Straight);
 
     // Report each contact separately (web mode), so the page can see what the hand did.
     if (dit != lastDit || dah != lastDah) {
@@ -387,6 +377,29 @@ void keyerTask(void*) {
       }
       lastDit = dit;
       lastDah = dah;
+    }
+
+    // Playback. The decoder sees silence, not our own sending. A new paddle press
+    // stops it (break-in) and is keyed normally from this same tick; a side already
+    // held when playback started counts only once it's let go and pressed again.
+    if (player.busy()) {
+      if (pressed) {
+        player.stop();
+        setTone(false, 'p', now);
+      } else {
+        setTone(player.update(now), 'p', now);
+      }
+      if (!player.busy()) {
+        Event e = {};
+        e.type = Event::PlayDone;
+        e.st_ok = pressed;  // 1 = stopped by a paddle press
+        xQueueSend(g_events, &e, 0);
+      }
+      if (!pressed) {
+        decoder.update(now, false);
+        xTaskDelayUntil(&last, 1);
+        continue;
+      }
     }
 
     // Straight key: one contact keys the tone (tip, or ring when swapped).
@@ -734,7 +747,7 @@ void consoleTask(void*) {
         } else if (e.type == Event::SelfTest) {
           printSelfTest(e);
         } else {
-          outf("{\"t\":\"pd\"}\n");
+          outs(e.st_ok ? "{\"t\":\"pd\",\"brk\":1}\n" : "{\"t\":\"pd\"}\n");
         }
       } else if (e.type == Event::SelfTest) {
         printSelfTest(e);

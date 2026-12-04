@@ -31,6 +31,13 @@ The training page: live timing strip, gap histogram, in-browser tutor, history i
   - A press made and released during an element is normal B keying, so it's only shown as the verdict.
   - In Iambic A, ignored touches say B would have sent them.
 
+## Tutor tab
+- Options (in `cw.tutor.v1` with level/group/stats; `TUTOR_OPTS`/`TUTOR_DEFAULTS` in `app.js`):
+  - `miss`: `drill` (default) drills each missed letter alone until it's right `streak` times in a row (default 3), then a missed group once more (it must be right to move on; a miss there drills again). `retry` is the old behaviour: one retry, then move on. Drill rounds (`tutor.fix`) don't count toward the 9-of-10 level-up; Skip ends the drill.
+  - `wait`: seconds after a right answer before the next one plays. A complete, right answer is judged as soon as its last letter arrives.
+  - `hints`: `show` / `delay` (after `hintDelay` s of your turn) / `hide` for the dit/dah rhythm. `hide` also drops rhythms from the intro and miss feedback.
+- Sending during the example breaks in: the board stops playback and sends `pd` with `brk`.
+
 ## Conventions
 - Charts follow the dataviz skill palette (validated).
 - The firmware's serial tutor still exists for use from a serial monitor; the page has its own tutor.

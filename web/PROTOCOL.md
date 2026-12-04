@@ -22,7 +22,7 @@ and stops echoing. `o 0` (or a reset) returns to human-readable output.
 | `m a` / `m b` / `m s` | Iambic A / Iambic B / straight key |
 | `x` | toggle paddle swap |
 | `k <0-40>` / `k =` | Farnsworth for your sending, unlinked from `f` / link it back to `f` (saved) |
-| `s <text>` | play text as Morse (`s` alone stops). Paddles are ignored while it plays. |
+| `s <text>` | play text as Morse (`s` alone stops). A new paddle press while it plays stops it (break-in) and is keyed as normal sending. |
 | `z` / `z 0` | run the self-test / stop it (about 40 s; the board drives its own paddle pins, so hands off) |
 
 ## Board → page (`t` = type)
@@ -35,7 +35,7 @@ and stops echoing. `o 0` (or a reset) returns to human-readable output.
 | `c` | `p` (`d` = dit side, `h` = dah side, after swap), `d` (1 = closed), `ts`, `b` (chatter: raw changes the 5 ms debounce ignored on that side since its previous edge) | every debounced paddle contact edge |
 | `ch` | `c` (text, e.g. `K`, `<KN>`, `*` unknown), `p` (pattern `-.-`), `conf` (0–1), `gap` (dits before this letter, -1 if none; in stretched dits, i.e. ms / (dit × `gk`), so 3 is always the target) | each letter you send, about 1.7 dits after it ends |
 | `w` | `text`, `wpm`, `conf` (per byte), `ratio` | after a word gap (about 4.6 dits) — the planned BLE format |
-| `pd` | — | playback finished |
+| `pd` | `brk` (1 if a paddle press stopped it; absent otherwise) | playback finished or broken into |
 | `st` | `start`+`n` · or per case `i`, `id`, `title`, `mode`, `wpm`, `exp`, `got`, `ok` · or `done`, `pass`, `n`, `abort` | self-test progress |
 
 The bridge adds `{"t":"bridge","port":...,"up":true|false}` when the serial port opens or closes.
