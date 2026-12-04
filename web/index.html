@@ -58,12 +58,16 @@
     <div class="card" data-fold="aim">
       <div class="card-h">
         <h2>Aim for</h2>
-        <span class="sub">Pick a letter (or type a word) and send it as many times as you like, at your own pace. Leave it empty to send freely.</span>
+        <span class="sub">Pick a letter (or type a word) and send it as many times as you like. Leave it empty to send freely.</span>
       </div>
       <div class="drill-top">
         <input type="text" id="dTarget" maxlength="24" placeholder="e.g. K" autocomplete="off" spellcheck="false" aria-label="What you are aiming to send">
         <button id="dHear" class="ghost">Hear it</button>
         <button id="dClear" class="ghost">Free sending</button>
+        <select id="dMode" aria-label="How to practise" title="One letter at a time: waits for each letter; send a wrong one again. Keep it flowing: send the whole thing at speed, as on the air; fix a slip by sending the right letter straight away, or HH and the word again.">
+          <option value="step">One letter at a time</option>
+          <option value="flow">Keep it flowing</option>
+        </select>
         <span class="chips" id="dChips" aria-label="Your tutor letters"></span>
       </div>
       <div id="dStage" class="drill-stage"></div>

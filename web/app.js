@@ -1337,12 +1337,12 @@ const practice = {
     const snap = {
       data: session.data, dirty: session.dirty, marks: tl.marks, contacts: tl.contacts, letters: tl.letters,
       dec: $('decoded').innerHTML, recent: keying.recent, chatter: keying.chatter,
-      drill: { got: drill.got, res: drill.res, streak: drill.streak, msgHtml: drill.msgHtml, last: drill.last },
+      drill: { ...Object.fromEntries(Object.keys(drillAttempt()).map((k) => [k, drill[k]])), res: drill.res, streak: drill.streak, msgHtml: drill.msgHtml, last: drill.last },
     };
     session.begin();
     tl.marks = []; tl.contacts = []; tl.letters = []; tl.inLetter = false;
     keying.recent = []; keying.chatter = 0;
-    Object.assign(drill, { got: [], res: [], streak: 0, msgHtml: '', last: null });
+    drill.reset(); Object.assign(drill, { res: [], streak: 0, msgHtml: '', last: null });
     $('decoded').innerHTML = DECODED_HINT;
     const has = snap.data.letters > 0 || snap.data.tutor.attempts > 0;
     if (has) this.pending = { snap, timer: setTimeout(() => this.commit(), 10000) };
@@ -1378,7 +1378,7 @@ const practice = {
   setCounting(on) {
     if (on === this.counting) return;
     this.counting = on;
-    if (!on) drill.got = [];   // drop a half-sent drill attempt
+    if (!on) drill.reset();   // drop a half-sent drill attempt
     const d = $('decoded');
     if (!d.querySelector('.hint')) {
       const m = document.createElement('span');
@@ -1434,7 +1434,7 @@ function updateFolds() {
   // Aim for
   const r = drill.res[drill.res.length - 1];
   sum('aim', !practice.counting ? 'Just sending' : !drill.target ? 'Free sending'
-    : `Aiming for <b>${esc(drill.target)}</b>${r ? ` · last ${r.ok ? '✓' : '✗'} ${esc(r.sent) || '?'}` : ''}${drill.streak > 1 ? ` · streak ${drill.streak}` : ''}`);
+    : `Aiming for <b>${esc(drill.target)}</b>${r ? ` · last ${r.ok ? '✓' : r.fix ? '✓ fixed' : '✗'} ${esc(r.sent) || '?'}` : ''}${drill.streak > 1 ? ` · streak ${drill.streak}` : ''}`);
   // Your spacing
   const lg = letterGaps(session.data.gaps), g = lg.length ? lg[lg.length - 1] : null;
   sum('spacing', off || (g === null ? 'No letter gaps yet' : `Last gap <b>${g.toFixed(1)}</b> dits · ${gapVerdict(g).head}`));
@@ -1592,16 +1592,29 @@ function bindHistHover() {
 }
 
 // ======================================================================
-// Practice drill: you choose what to aim for and send it as often as you like.
-// An attempt ends when you've sent as many letters as the target, at a word gap, or after 2 s quiet.
+// Practice drill: you choose what to aim for and send it as often as you like. Two modes (`mode`, saved):
+// - step ("One letter at a time", for learners): waits for each letter. A wrong one is shown and you
+//   send that letter again; spacing doesn't matter. After the last letter, the next one starts over.
+// - flow ("Keep it flowing", for people who know the code): send it at speed, as on the air. An attempt
+//   ends when you've sent as many letters as the target, at a word gap, or after 2 s quiet. You may
+//   correct yourself: send the right letter straight after a wrong one, or <HH> to erase the word.
 // ======================================================================
 const DSTORE = 'cw.drill.v1';
+const DRILL_MODES = ['step', 'flow'];
+// What one attempt holds (reset by reset(), kept in Clear's snapshot)
+const drillAttempt = () => ({ got: [], fixes: [], waitFix: false, pos: 0, miss: [], missAt: false, marks: [], wrong: null, erasedAt: null });
 const drill = {
-  target: '', got: [], res: [], stats: {}, streak: 0, lastT: 0, msgHtml: '', last: null,
+  target: '', mode: 'step', stats: {}, res: [], streak: 0, lastT: 0, msgHtml: '', last: null,
+  ...drillAttempt(),
   load() {
-    try { const d = JSON.parse(localStorage.getItem(DSTORE)) || {}; this.target = d.target || ''; this.stats = d.stats || {}; } catch { /* ignore */ }
+    try {
+      const d = JSON.parse(localStorage.getItem(DSTORE)) || {};
+      this.target = d.target || ''; this.stats = d.stats || {};
+      if (DRILL_MODES.includes(d.mode)) this.mode = d.mode;
+    } catch { /* ignore */ }
   },
-  save() { localStorage.setItem(DSTORE, JSON.stringify({ target: this.target, stats: this.stats })); },
+  save() { localStorage.setItem(DSTORE, JSON.stringify({ target: this.target, mode: this.mode, stats: this.stats })); },
+  reset() { Object.assign(this, drillAttempt()); },
   want() { return tokens(this.target).filter((c) => c !== ' '); },
   // for each letter of the target: true if a word space comes before it
   spaces() { const r = []; let sp = false; for (const c of tokens(this.target)) { if (c === ' ') sp = true; else { r.push(sp && r.length > 0); sp = false; } } return r; },
@@ -1609,39 +1622,118 @@ const drill = {
   setTarget(t) {
     t = tokens(t).join('').replace(/\s+/g, ' ').trim();
     if (t === this.target) return;
-    this.target = t; this.got = []; this.res = []; this.streak = 0; this.msgHtml = ''; this.last = null;
+    this.target = t; this.reset(); this.res = []; this.streak = 0; this.msgHtml = ''; this.last = null;
     this.save(); renderDrill(); renderRef();
   },
+  setMode(m) {
+    if (!DRILL_MODES.includes(m) || m === this.mode) return;
+    this.mode = m; this.reset(); this.msgHtml = ''; this.last = null;
+    this.save(); renderDrill();
+  },
+  fixWait() { return Math.max(1500, 10 * board.unitMs); },   // time to start a correction after a wrong letter
   onChar(L) {
     if (!this.active()) return;
-    this.got.push(L);
     this.lastT = performance.now();
-    if (this.got.length >= this.want().length) this.judge(); else renderDrill();
+    if (this.mode === 'step') this.stepChar(L); else this.flowChar(L);
+  },
+
+  // ---------- One letter at a time ----------
+  stepChar(L) {
+    const W = this.want();
+    if (this.pos >= W.length) { this.reset(); this.msgHtml = ''; }   // finished: a new letter starts over
+    if (L.c === '<HH>') {
+      const had = this.pos > 0;
+      this.reset();
+      this.msgHtml = had ? 'Starting over from the beginning.' : '';
+      renderDrill(); return;
+    }
+    const c = W[this.pos];
+    if (L.c === c) {
+      this.marks[this.pos] = this.missAt ? 'fix' : 'ok';
+      this.missAt = false; this.wrong = null;
+      this.got.push(L);
+      this.pos++;
+      if (this.pos >= W.length) { this.stepDone(); return; }
+      this.msgHtml = '';
+    } else {
+      if (!this.missAt) this.miss.push(c);
+      this.missAt = true; this.wrong = L;
+      this.msgHtml = `<span class="no">✗ ${L.c === '*' ? 'Not a letter' : esc(L.c)}</span> (<b>${rhythm(L.p)}</b>); ${esc(c)} is <b>${rhythm(pat(c))}</b>.${keyingWhy(L, pat(c))} Send ${esc(c)} again.`;
+    }
+    renderDrill();
+  },
+  stepDone() {
+    const ok = this.miss.length === 0;
+    this.record(ok, this.target, !ok);
+    this.msgHtml = ok
+      ? `<span class="ok">✓ ${esc(this.target)}</span>${this.streak >= 3 ? ` ${this.streak} in a row.` : ' Nice.'} Send it again whenever you're ready.`
+      : `<span class="ok">✓ Done</span>, after another try at ${this.miss.map(esc).join(', ')}. Send it again whenever you're ready.`;
+    renderDrill();
+  },
+
+  // ---------- Keep it flowing ----------
+  flowChar(L) {
+    const W = this.want(), G = this.got;
+    if (L.c === '<HH>') {   // erase back to the start of the word you were in
+      if (!G.length) return;
+      const SP = this.spaces();
+      let ws = G.length - 1;
+      while (ws > 0 && !SP[ws]) ws--;
+      this.fixes.push(`${esc(G.splice(ws).map((g) => g.c).join(''))} erased with HH`);
+      this.waitFix = false; this.erasedAt = ws;
+      this.msgHtml = 'Erased. Carry on from there.';
+      renderDrill(); return;
+    }
+    const p = G.length;
+    // Sending the right letter straight after a wrong one corrects it
+    if (p > 0 && G[p - 1].c !== W[p - 1] && L.c === W[p - 1] && L.c !== W[p]) {
+      this.fixes.push(`${esc(G[p - 1].c)} → ${esc(L.c)}`);
+      G[p - 1] = { ...L, gap: G[p - 1].gap, fixGap: G[p - 1].fixGap };   // the spacing that counts is before the first try
+    } else {
+      if (p >= W.length) { this.judge(); this.flowChar(L); return; }   // a new attempt has begun
+      // the first letter after <HH> follows a long pause on purpose: its gap isn't judged
+      const afterErase = p > 0 && this.erasedAt === p;
+      G.push(afterErase ? { ...L, gap: -1, fixGap: true } : L);
+    }
+    this.erasedAt = null;
+    if (G.length >= W.length) {
+      const right = G.every((g, i) => g.c === W[i]);
+      if (right) { this.judge(); return; }
+      this.waitFix = true;   // wait a moment in case you correct the last letter
+    }
+    renderDrill();
   },
   onWord() {  // a word gap ends a short attempt, unless the target itself has spaces
-    if (this.active() && this.got.length && !this.target.includes(' ')) this.judge();
+    if (this.mode === 'flow' && this.active() && this.got.length && !this.waitFix && !this.target.includes(' ')) this.judge();
   },
   tick() {
-    const quiet = Math.max(2000, 14 * board.unitMs);  // longer than any word space
-    if (this.active() && this.got.length && performance.now() - this.lastT > quiet) this.judge();
+    if (this.mode !== 'flow' || !this.active()) return;
+    const quiet = this.waitFix ? this.fixWait() : Math.max(2000, 14 * board.unitMs);  // longer than any word space
+    if (performance.now() - this.lastT <= quiet) return;
+    if (this.got.length) this.judge();
+    else if (this.fixes.length) { this.reset(); this.msgHtml = ''; renderDrill(); }   // erased everything and stopped
   },
-  judge() {
-    const W = this.want(), SP = this.spaces(), G = this.got;
-    this.got = [];
-    // What a listener would copy: a gap longer than the word threshold is a space.
-    const isSp = (i) => i > 0 && G[i].gap > WORD;
-    const sent = G.map((g, i) => (isSp(i) ? ' ' : '') + g.c).join('');
-    const ok = sent === this.target;
+  record(ok, sent, fix) {
     const st = this.stats[this.target] || (this.stats[this.target] = { n: 0, ok: 0 });
     st.n++; if (ok) st.ok++;
-    this.streak = ok ? this.streak + 1 : 0;
-    this.res.push({ ok, sent });
+    if (!fix) this.streak = ok ? this.streak + 1 : 0;   // a correction neither builds nor breaks a streak
+    this.res.push({ ok, sent, fix });
     if (this.res.length > 20) this.res.shift();
-    this.last = G.map((g) => ({ c: g.c, gap: g.gap }));
     session.addDrill(ok);
     this.save();
+  },
+  judge() {
+    const W = this.want(), SP = this.spaces(), G = this.got, fixes = this.fixes;
+    this.reset();
+    // What a listener would copy: a gap longer than the word threshold is a space.
+    const isSp = (i) => i > 0 && (G[i].fixGap ? SP[i] : G[i].gap > WORD);
+    const sent = G.map((g, i) => (isSp(i) ? ' ' : '') + g.c).join('');
+    const right = sent === this.target, fixed = right && fixes.length > 0;
+    this.record(right && !fixed, sent, fixed);
+    this.last = G.map((g) => ({ c: g.c, gap: g.gap }));
 
-    let h = ok ? `<span class="ok">✓ ${esc(sent)}</span>` : `<span class="no">✗ ${esc(sent) || '?'}</span>`;
+    let h = fixed ? `<span class="ok">✓ Corrected.</span> ${esc(sent)} (${fixes.join('; ')}). Right, but not clean.`
+      : right ? `<span class="ok">✓ ${esc(sent)}</span>` : `<span class="no">✗ ${esc(sent) || '?'}</span>`;
     const lettersOk = G.length === W.length && G.every((g, i) => g.c === W[i]);
     // Spacing problems, in order, for positions 1..n-1 where both sides exist
     const spacing = [];
@@ -1652,8 +1744,8 @@ const drill = {
       if (v.z !== 'good' && v.z !== 'perfect') spacing.push({ i, v, word: SP[i] });
     }
     const fmtSp = ({ i, v, word }) => `<b>${v.head}</b> ${word ? `between ${esc(W[i - 1])} and ${esc(W[i])}` : `before ${esc(W[i])}`}. ${v.tip}`;
-    if (ok) {
-      h += spacing.length ? ` Right. Spacing: ${fmtSp(spacing[0])}` : this.streak >= 3 ? ` ${this.streak} in a row.` : ' Nice.';
+    if (right) {
+      h += spacing.length ? ` ${fixed ? '' : 'Right. '}Spacing: ${fmtSp(spacing[0])}` : fixed ? '' : this.streak >= 3 ? ` ${this.streak} in a row.` : ' Nice.';
     } else if (lettersOk) {
       // Right letters, wrong word breaks: a missing word space, or an extra one inside a word
       const miss = W.findIndex((c, i) => SP[i] && !isSp(i));
@@ -1667,10 +1759,11 @@ const drill = {
       else {
         const i = W.findIndex((c, k) => !G[k] || G[k].c !== c);
         const g = G[i], c = W[i];
-        if (!g) h += ` Missing ${esc(c)} (${rhythm(pat(c))}).`;
+        if (!g) h += ` You stopped before ${esc(c)} (${rhythm(pat(c))}). Keep it going: pauses longer than a word space end the try.`;
         else {
           h += ` You sent ${g.c === '*' ? 'something that isn’t a letter' : esc(g.c)} (<b>${rhythm(g.p)}</b>); ${esc(c)} is <b>${rhythm(pat(c))}</b>.`;
           h += keyingWhy(g, pat(c));
+          h += ' To fix one on the air, send the right letter straight away, or 8 dits (HH) and the word again.';
         }
       }
     }
@@ -1717,20 +1810,33 @@ function renderDrill() {
   }
   const st = drill.stats[drill.target];
   const SP = drill.spaces();
-  const L = drill.last && drill.last.length === W.length ? drill.last : null;
-  const tiles = W.map((c, i) => {
-    let gap = '';
-    if (i > 0) {
-      const g = L && L[i].gap >= 0 ? L[i].gap : null;
-      const v = g === null ? null : SP[i] ? wordGapVerdict(g) : gapVerdict(g);
-      gap = `<div class="t-gap${SP[i] ? ' word' : ''}">${gaugeHTML(g, [], true, SP[i] ? GAUGE_WORD : GAUGE_LETTER)}<span>${v ? `<b>${v.head}</b>` : SP[i] ? 'word space, 7 dits' : 'letter gap, 3 dits'}</span></div>`;
-    }
-    return `${gap}<div class="t-letter${c.length > 1 ? ' ps' : ''}"><div class="big">${esc(c)}</div><div class="rh">${rhythm(pat(c))}</div></div>`;
-  }).join('');
-  const pend = drill.got.length
-    ? `${drill.got.map((g) => esc(g.c)).join('')} <span class="pend">…</span>`
-    : '<span class="pend">Send it now. Send it again whenever you like.</span>';
-  const hist = drill.res.slice(-14).map((r) => `<span class="a ${r.ok ? 'ok' : 'no'}">${esc(r.sent) || '?'}</span>`).join('');
+  let tiles, pend;
+  if (drill.mode === 'step') {
+    // Each letter on its own: done ones are marked, the one you're on is highlighted. Spacing isn't judged.
+    const done = drill.pos >= W.length;
+    tiles = W.map((c, i) => {
+      const cls = drill.marks[i] === 'ok' ? ' ok' : drill.marks[i] === 'fix' ? ' fix' : !done && i === drill.pos ? (drill.missAt ? ' now no' : ' now') : '';
+      return `${SP[i] ? '<div class="t-sp" title="word space"></div>' : ''}<div class="t-letter${c.length > 1 ? ' ps' : ''}${cls}"><div class="big">${esc(c)}</div><div class="rh">${rhythm(pat(c))}</div></div>`;
+    }).join('');
+    pend = done ? '<span class="pend">Send the first letter to go again.</span>'
+      : drill.pos === 0 && !drill.missAt ? `<span class="pend">Send ${esc(W[0])}. Take your time: one letter at a time.</span>`
+      : `${drill.got.map((g) => esc(g.c)).join('')} <span class="pend">now ${esc(W[drill.pos])}</span>`;
+  } else {
+    const L = drill.last && drill.last.length === W.length ? drill.last : null;
+    tiles = W.map((c, i) => {
+      let gap = '';
+      if (i > 0) {
+        const g = L && L[i].gap >= 0 ? L[i].gap : null;
+        const v = g === null ? null : SP[i] ? wordGapVerdict(g) : gapVerdict(g);
+        gap = `<div class="t-gap${SP[i] ? ' word' : ''}">${gaugeHTML(g, [], true, SP[i] ? GAUGE_WORD : GAUGE_LETTER)}<span>${v ? `<b>${v.head}</b>` : SP[i] ? 'word space, 7 dits' : 'letter gap, 3 dits'}</span></div>`;
+      }
+      return `${gap}<div class="t-letter${c.length > 1 ? ' ps' : ''}"><div class="big">${esc(c)}</div><div class="rh">${rhythm(pat(c))}</div></div>`;
+    }).join('');
+    pend = drill.got.length
+      ? `${drill.got.map((g) => esc(g.c)).join('')} <span class="pend">${drill.waitFix ? 'correct it now, or wait' : '…'}</span>`
+      : '<span class="pend">Send it in one go, as you would on the air. Again whenever you like.</span>';
+  }
+  const hist = drill.res.slice(-14).map((r) => `<span class="a ${r.ok ? 'ok' : r.fix ? 'fix' : 'no'}" title="${r.ok ? 'right' : r.fix ? 'right after a correction' : 'wrong'}">${esc(r.sent) || '?'}</span>`).join('');
   const score = st ? `<span class="score">This target: <b>${st.ok}/${st.n}</b> right (${Math.round((100 * st.ok) / st.n)}%)${drill.streak > 1 ? ` · streak <b>${drill.streak}</b>` : ''}</span>` : '';
   $('dStage').innerHTML = `<div class="d-row"><div class="d-target">${tiles}</div>
     <div class="d-now"><div class="d-sending">${pend}</div><div class="d-msg">${drill.msgHtml}</div></div></div>
@@ -1784,10 +1890,12 @@ function bindDrill() {
   $('dTarget').addEventListener('input', () => drill.setTarget($('dTarget').value));
   $('dChips').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) drill.setTarget(b.dataset.c); });
   $('dClear').addEventListener('click', () => drill.setTarget(''));
+  $('dMode').value = drill.mode;
+  $('dMode').addEventListener('change', () => drill.setMode($('dMode').value));
   $('dHear').addEventListener('click', () => {
     if (!conn.up) { toast('Connect to the board first'); return; }
     if (!drill.target) { toast('Choose something to aim for first'); return; }
-    drill.got = [];
+    drill.reset(); drill.msgHtml = ''; renderDrill();
     conn.send(`s ${drill.target}`);
   });
   setInterval(() => drill.tick(), 250);

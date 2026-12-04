@@ -20,6 +20,10 @@ The training page: live timing strip, gap histogram, in-browser tutor, history i
 - Top bar:
   - **Clear** (`practice.clear()`): snapshot, then a fresh session. The old session is saved to History after 10 s unless the toast's Undo or "Don't save it" is used.
   - **Just send** (`practice.counting = false`, not persisted): letters are drawn and decoded but skip analysis, session stats, drill and keying. Ignored while the tutor runs.
+- **Aim for** (`drill`): a target letter or text, sent as often as you like. `drill.mode` (menu `#dMode`, saved in `cw.drill.v1`):
+  - `step`, "One letter at a time" (default, for learners): waits for each letter (`pos`). A wrong letter is explained and you send that one again; spacing isn't judged and there's no timeout. The attempt ends at the last letter; it's right only with no misses. The next letter starts over, and `<HH>` restarts.
+  - `flow`, "Keep it flowing" (for people who know the code): send it in one go. The attempt ends at the target's length, at a word gap (single-word targets) or after `max(2 s, 14 dits)` quiet, and spacing is judged. Corrections as on the air: the right letter straight after a wrong one replaces it, and `<HH>` erases back to the start of the word (the next letter's gap isn't judged). A wrong last letter waits `fixWait()` (`max(1.5 s, 10 dits)`) for a correction. A corrected attempt is shown as **Corrected**: it isn't a clean right in the stats, and the streak neither grows nor resets.
+  - Attempt state is `drillAttempt()` (reset by `drill.reset()`, kept in Clear's snapshot).
 - Cards with `data-fold` collapse to a one-line summary (`updateFolds()`). The folded set is saved as `fold` in `cw.ui.v1` (default: spacing, keying, gaps).
 
 ## "Your keying" card (iambic only)
