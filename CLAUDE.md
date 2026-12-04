@@ -48,6 +48,10 @@ These are the rules Claude Code follows in this repo. They apply to human contri
 - **Web page**: see `web/CLAUDE.md` (transports, settings, Practice tab, keying analysis). Console output in the firmware goes through `outf`/`outc`/`outs`/`outFlush` (never printf) so it reaches both USB and BLE.
 - Self-test: paddle pins are input + open-drain output, so the self-test (`z`, Settings → Diagnostics) pulls them low itself and runs pin → debounce → keyer → decoder. Every case also runs in `test/desktop_test.cpp` (with ±1 ms wobble) and must give the same text. Released pins take 1–2 ms to rise on this board (internal pull-up + cable capacitance), so scripted chatter gaps are 2 ms.
 
+## Versions and deploys
+- **Every deployed version is on GitHub and stays there** (AGPL: the hosted page links to the exact source it runs). Deploy only committed work. web-k0jin's `tools/sync-cw-trainer.sh` enforces this: it refuses a dirty tree, pushes `main`, and for any other branch pushes it plus a `deploy/<rev>` tag that keeps the commit reachable. Never delete `deploy/*` tags or force-push `main`.
+- Release tags are `vMAJOR.MINOR.PATCH` (0.x for now), one tag for firmware and page together. Versions shown come from `git describe --tags --match 'v*'` (firmware: `firmware/CMakeLists.txt`; page: stamped by the sync script), so `deploy/*` tags never show.
+
 ## Conventions
 - Keep keyer timing non-blocking: a state machine driven by `esp_timer_get_time()`, with no `vTaskDelay`, blocking queue sends or `printf` in the keyer path.
 - Pins and tunables in one `config.h`.
