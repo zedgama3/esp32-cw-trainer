@@ -127,25 +127,8 @@
         <button id="tStart">Start</button>
         <button id="tReplay" class="ghost">Replay</button>
         <button id="tSkip" class="ghost">Skip</button>
+        <button id="tOptions" class="ghost" title="Settings → Tutor">Options</button>
       </div>
-      <details class="t-opts">
-        <summary>Options</summary>
-        <div class="t-opts-b">
-          <label>When I miss a letter <select id="tMiss">
-            <option value="drill">Drill it until I get it</option>
-            <option value="retry">One retry, then move on</option>
-          </select></label>
-          <label id="tStreakLbl">Drill until right <select id="tStreak"></select></label>
-          <label>After a right answer, next one <select id="tWait"></select></label>
-          <label>Hints (dit/dah) <select id="tHints">
-            <option value="show">Show</option>
-            <option value="delay">Show after a delay</option>
-            <option value="hide">Hide</option>
-          </select></label>
-          <label id="tHintDelayLbl">Show hints after <select id="tHintDelay"></select></label>
-          <p class="sub">Drill: a missed letter is played on its own until you send it right the number of times in a row set here, then a missed group comes back once more. Drill rounds don't count toward the next letter. Sending while the example plays stops it. Saved in this browser.</p>
-        </div>
-      </details>
       <div class="stage">
         <div class="t-state" id="tState">Press Start. The board plays a letter; then you send it back.</div>
         <div class="t-row" id="tTarget"></div>
@@ -207,6 +190,7 @@
   </div>
   <nav class="tabs sd-tabs" role="tablist">
     <button role="tab" data-stab="general" class="on">General</button>
+    <button role="tab" data-stab="tutor">Tutor</button>
     <button role="tab" data-stab="presets">Speed presets</button>
     <button role="tab" data-stab="calc">Calculators</button>
     <button role="tab" data-stab="diag">Diagnostics</button>
@@ -313,6 +297,41 @@
         <div><input type="number" id="clW" min="5" max="40"> / <input type="number" id="clF" min="0" max="40" aria-label="Overall WPM"> <span class="unit">WPM letters / overall</span></div>
       </div>
       <div class="calc-out" id="clOut" aria-live="polite"></div>
+    </section>
+
+    <section class="stab" id="stab-tutor">
+      <p class="sub">How the Tutor tab drills you. Saved in this browser.</p>
+      <div class="form">
+        <label for="tExample">Example</label>
+        <div><select id="tExample">
+            <option value="play">Play it first</option>
+            <option value="delay">Play it if I haven't started</option>
+            <option value="off">Don't play it</option>
+          </select>
+          <span class="inline" id="tExampleDelayLbl">after <select id="tExampleDelay"></select></span>
+          <div class="sub">The board sending the target before your turn. With a delay or off, the letters are shown and you send them straight away; Replay still plays the example. A new letter is always played the first few times. Sending while it plays stops it.</div></div>
+
+        <label for="tHints">Dit/dah hint</label>
+        <div><select id="tHints">
+            <option value="show">Show</option>
+            <option value="delay">Show after a delay</option>
+            <option value="hide">Hide</option>
+          </select>
+          <span class="inline" id="tHintDelayLbl">after <select id="tHintDelay"></select></span>
+          <div class="sub">The rhythm under each letter, like "dah-dah". The delay counts from the start of your turn. Hide also leaves it out of the feedback.</div></div>
+
+        <label for="tMiss">On a miss</label>
+        <div><select id="tMiss">
+            <option value="drill">Drill it until I get it</option>
+            <option value="retry">One retry, then move on</option>
+          </select>
+          <span class="inline" id="tStreakLbl">until right <select id="tStreak"></select></span>
+          <div class="sub">Drill: each missed letter comes up on its own until you send it right that many times in a row, then a missed group comes back once more. Drill rounds don't count toward the next letter. Skip ends a drill.</div></div>
+
+        <label for="tWait">Next one</label>
+        <div><select id="tWait"></select> <span class="unit">after a right answer</span>
+          <div class="sub">A right answer is marked as soon as its last letter is decoded.</div></div>
+      </div>
     </section>
 
     <section class="stab" id="stab-presets">

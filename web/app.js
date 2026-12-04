@@ -642,6 +642,18 @@ const awake = {
 };
 document.addEventListener('visibilitychange', () => awake.sync());
 
+// Settings dialog, optionally on a given tab (general, tutor, presets, calc, diag).
+function settingsTab(name) {
+  const dlg = $('settingsDlg');
+  dlg.querySelectorAll('[data-stab]').forEach((x) => x.classList.toggle('on', x.dataset.stab === name));
+  dlg.querySelectorAll('.stab').forEach((x) => x.classList.toggle('on', x.id === `stab-${name}`));
+}
+function openSettings(tab) {
+  renderPresetRows(); prefillCalc();
+  if (tab) settingsTab(tab);
+  $('settingsDlg').showModal();
+}
+
 async function connectWith(T) {
   if (conn.t) await conn.t.close();
   conn.t = new T();
@@ -1022,12 +1034,10 @@ function bindSettings() {
 
   // Settings dialog
   const dlg = $('settingsDlg');
-  $('btnSettings').addEventListener('click', () => { renderPresetRows(); prefillCalc(); dlg.showModal(); });
+  $('btnSettings').addEventListener('click', () => openSettings());
   dlg.addEventListener('click', (e) => { if (e.target === dlg || e.target.closest('[data-close]')) dlg.close(); });
   dlg.querySelector('.sd-tabs').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-stab]'); if (!b) return;
-    dlg.querySelectorAll('[data-stab]').forEach((x) => x.classList.toggle('on', x === b));
-    dlg.querySelectorAll('.stab').forEach((x) => x.classList.toggle('on', x.id === `stab-${b.dataset.stab}`));
+    const b = e.target.closest('[data-stab]'); if (b) settingsTab(b.dataset.stab);
   });
   $('presetRows').addEventListener('change', (e) => {
     const inp = e.target.closest('[data-k]'); if (!inp) return;
@@ -1788,20 +1798,24 @@ function bindDrill() {
 // Tutor (runs in the page; the board plays and decodes)
 // ======================================================================
 const TSTORE = 'cw.tutor.v1';
+// Tutor options (Settings → Tutor), saved with the level and stats.
 const TUTOR_OPTS = {
   miss: ['drill', 'retry'],                    // drill: a missed letter is drilled alone until right `streak` times in a row
   streak: [1, 2, 3, 4, 5],
   wait: [0, 0.3, 0.6, 1, 1.5, 2, 3],           // seconds after a right answer before the next one plays
-  hints: ['show', 'delay', 'hide'],            // the dit/dah rhythm under each letter
-  hintDelay: [1, 2, 3, 5, 8, 10],              // seconds into your turn, for hints = 'delay'
+  example: ['play', 'delay', 'off'],           // the board playing the target: first / if you haven't started after exampleDelay s / never
+  exampleDelay: [1, 2, 3, 5, 8, 10],
+  hints: ['show', 'delay', 'hide'],            // the dit/dah rhythm under each letter: shown / after hintDelay s of your turn / never
+  hintDelay: [1, 2, 3, 5, 8, 10],
 };
-const TUTOR_DEFAULTS = { miss: 'drill', streak: 3, wait: 0.6, hints: 'show', hintDelay: 3 };
+const TUTOR_DEFAULTS = { miss: 'drill', streak: 3, wait: 0.6, example: 'play', exampleDelay: 3, hints: 'show', hintDelay: 3 };
 const tutor = {
   level: 2, group: 2, stats: {},   // stats[letter] = {n, ok}
   ...TUTOR_DEFAULTS,
   st: 'off', target: [], isIntro: false, intro: 0, fails: 0, retry: false,
   fix: null,        // drilling after a miss: {queue: letters still to drill, group: the missed group or null, run: right in a row}
-  hint: true, hintTimer: null,
+  heard: false,     // the example has played this round
+  hint: true, hintArmed: false, hintTimer: null, exTimer: null,
   sent: [], res: [], listenT: 0, lastT: 0, timer: null,
 
   load() {
@@ -1813,12 +1827,14 @@ const tutor = {
     }
   },
   save() {
-    const { level, group, stats, miss, streak, wait, hints, hintDelay } = this;
-    localStorage.setItem(TSTORE, JSON.stringify({ level, group, stats, miss, streak, wait, hints, hintDelay }));
+    const o = { level: this.level, group: this.group, stats: this.stats };
+    for (const k of Object.keys(TUTOR_OPTS)) o[k] = this[k];
+    localStorage.setItem(TSTORE, JSON.stringify(o));
   },
   letters() { return KOCH.slice(0, this.level).split(''); },
   newest() { return KOCH[this.level - 1]; },
   rh(c) { return this.hints === 'hide' ? '' : ` · ${rhythm(MORSE[c])}`; },
+  clearTimers() { clearTimeout(this.timer); clearTimeout(this.hintTimer); clearTimeout(this.exTimer); },
 
   start() {
     if (!conn.up) { toast('Connect to the board first'); return; }
@@ -1832,8 +1848,7 @@ const tutor = {
   stop() {
     this.st = 'off';
     this.fix = null;
-    clearTimeout(this.timer);
-    clearTimeout(this.hintTimer);
+    this.clearTimers();
     conn.up && conn.t.send('s');
     $('tState').textContent = 'Stopped. Press Start to continue.';
     $('tState').className = 't-state';
@@ -1848,8 +1863,8 @@ const tutor = {
     this.fails = 0;
     this.retry = false;
     if (this.fix) {
-      if (this.fix.queue.length) { this.isIntro = false; this.target = [this.fix.queue[0]]; this.play(); return; }
-      if (this.fix.group) { this.isIntro = false; this.target = this.fix.group; this.play(); return; }
+      if (this.fix.queue.length) { this.isIntro = false; this.target = [this.fix.queue[0]]; this.present(); return; }
+      if (this.fix.group) { this.isIntro = false; this.target = this.fix.group; this.present(); return; }
       this.fix = null;
     }
     if (this.intro > 0) {
@@ -1862,17 +1877,36 @@ const tutor = {
       this.target = Array.from({ length: this.group }, () =>
         Math.random() < 0.4 ? this.newest() : known[Math.floor(Math.random() * known.length)]);
     }
-    this.play();
+    this.present();
   },
-  play() {
+  // A new attempt at this.target. A new letter's intro rounds always play it: you can't learn it otherwise.
+  present(sound = false) {
+    this.clearTimers();
     this.sent = [];
-    this.st = 'playing';
-    clearTimeout(this.hintTimer);
+    this.heard = false;
+    this.hintArmed = false;
     this.hint = this.hints === 'show';
     renderTarget(this.target, null);
+    if (sound || this.isIntro || this.example === 'play') { this.play(); return; }
+    this.turn();
+    if (this.example === 'delay') this.armExample();
+  },
+  play() {
+    clearTimeout(this.exTimer);
+    this.st = 'playing';
+    this.heard = true;
     $('tState').textContent = this.fix ? this.fixState() : 'Listen…';
     $('tState').className = 't-state listen';
     if (!conn.send('s ' + this.target.join(''))) this.st = 'off';
+  },
+  turn() {
+    this.st = 'listening';
+    this.sent = [];
+    this.listenT = this.lastT = performance.now();
+    const say = this.heard ? 'Your turn: send it back' : 'Your turn: send it';
+    $('tState').textContent = this.fix ? `${this.fixState()} · your turn` : say;
+    $('tState').className = 't-state turn';
+    if (!this.hintArmed) this.armHint();
   },
   fixState() {
     const f = this.fix;
@@ -1880,21 +1914,21 @@ const tutor = {
       ? `Drilling ${f.queue[0]}: ${f.run} of ${this.streak} right in a row`
       : 'Now the whole group again';
   },
-  replay() { if (this.st === 'listening' || this.st === 'pause') { clearTimeout(this.timer); this.play(); } },
-  skip() { if (this.st !== 'off') { clearTimeout(this.timer); this.fix = null; this.msg(''); this.next(); } },
+  // Replay plays the example whatever the Example setting: you asked for it.
+  replay() {
+    if (this.st === 'listening') { clearTimeout(this.exTimer); this.play(); }
+    else if (this.st === 'pause') this.present(true);
+  },
+  skip() { if (this.st !== 'off') { this.clearTimers(); this.fix = null; this.msg(''); this.next(); } },
 
   onPlayDone() {
     if (this.st !== 'playing') return;
-    this.st = 'listening';
-    this.sent = [];
-    this.listenT = this.lastT = performance.now();
-    $('tState').textContent = this.fix ? `${this.fixState()} · your turn` : 'Your turn: send it back';
-    $('tState').className = 't-state turn';
-    this.armHint();
+    this.turn();
   },
   // Hints = 'delay': show the rhythm once it's been your turn for hintDelay seconds.
   armHint() {
     clearTimeout(this.hintTimer);
+    this.hintArmed = true;
     this.hint = this.hints === 'show';
     if (this.hints !== 'delay') return;
     this.hintTimer = setTimeout(() => {
@@ -1902,6 +1936,18 @@ const tutor = {
       this.hint = true;
       renderTarget(this.target, this.sent);
     }, this.hintDelay * 1000);
+  },
+  // Example = 'delay': play it if you haven't started sending after exampleDelay seconds.
+  // Not while the paddle is in use (starting playback would cut off an element).
+  armExample() {
+    clearTimeout(this.exTimer);
+    const fire = () => {
+      if (this.st !== 'listening' || this.sent.length) return;
+      const lastKey = clock.offset === null ? -Infinity : tl.lastActivity + clock.offset;
+      if (performance.now() - lastKey < 1500) { this.exTimer = setTimeout(fire, 500); return; }
+      this.play();
+    };
+    this.exTimer = setTimeout(fire, this.exampleDelay * 1000);
   },
   onChar(L) {
     if (this.st !== 'listening') return;
@@ -1925,6 +1971,7 @@ const tutor = {
     const spacing = !ok && want === got;   // right dits and dahs, split in the wrong places
     const showRh = this.hints !== 'hide';
     clearTimeout(this.hintTimer);
+    clearTimeout(this.exTimer);
     this.hint = showRh;
     let html = ok ? '<span class="ok">✓ Correct.</span>' : '<span class="no">✗ Not quite.</span>';
 
@@ -1991,7 +2038,7 @@ const tutor = {
     $('tState').className = 't-state';
     this.timer = setTimeout(() => {
       if (this.st !== 'pause') return;
-      if (this.retry) { this.retry = false; this.play(); } else this.next();
+      if (this.retry) { this.retry = false; this.present(); } else this.next();
     }, pause);
   },
 
@@ -2055,6 +2102,7 @@ function renderTutor() {
     for (let g = 1; g <= 5; g++) $('tGroup').add(new Option(g === 1 ? '1 letter' : `${g} letters`, g));
     for (const n of TUTOR_OPTS.streak) $('tStreak').add(new Option(n === 1 ? 'once' : `${n} in a row`, n));
     for (const s of TUTOR_OPTS.wait) $('tWait').add(new Option(s === 0 ? 'right away' : `${s} s`, s));
+    for (const s of TUTOR_OPTS.exampleDelay) $('tExampleDelay').add(new Option(`${s} s`, s));
     for (const s of TUTOR_OPTS.hintDelay) $('tHintDelay').add(new Option(`${s} s`, s));
   }
   lv.value = tutor.level;
@@ -2063,6 +2111,9 @@ function renderTutor() {
   $('tStreak').value = tutor.streak;
   $('tStreakLbl').hidden = tutor.miss !== 'drill';
   $('tWait').value = tutor.wait;
+  $('tExample').value = tutor.example;
+  $('tExampleDelay').value = tutor.exampleDelay;
+  $('tExampleDelayLbl').hidden = tutor.example !== 'delay';
   $('tHints').value = tutor.hints;
   $('tHintDelay').value = tutor.hintDelay;
   $('tHintDelayLbl').hidden = tutor.hints !== 'delay';
@@ -2095,6 +2146,7 @@ function bindTutor() {
     if (tutor.st !== 'off') { clearTimeout(tutor.timer); tutor.start(); } else renderTutor();
   });
   $('tGroup').addEventListener('change', () => { tutor.group = +$('tGroup').value; tutor.save(); renderTutor(); });
+  $('tOptions').addEventListener('click', () => openSettings('tutor'));
   const opt = (id, key, num) => $(id).addEventListener('change', () => {
     tutor[key] = num ? +$(id).value : $(id).value;
     if (key === 'miss' && tutor.miss !== 'drill') tutor.fix = null;
@@ -2102,10 +2154,15 @@ function bindTutor() {
       tutor.armHint();
       renderTarget(tutor.target, tutor.sent);
     }
+    if ((key === 'example' || key === 'exampleDelay') && tutor.st === 'listening' && !tutor.heard) {
+      clearTimeout(tutor.exTimer);
+      if (tutor.example === 'delay') tutor.armExample();
+    }
     tutor.save();
     renderTutor();
   });
   opt('tMiss', 'miss'); opt('tStreak', 'streak', true); opt('tWait', 'wait', true);
+  opt('tExample', 'example'); opt('tExampleDelay', 'exampleDelay', true);
   opt('tHints', 'hints'); opt('tHintDelay', 'hintDelay', true);
 }
 

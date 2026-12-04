@@ -32,11 +32,12 @@ The training page: live timing strip, gap histogram, in-browser tutor, history i
   - In Iambic A, ignored touches say B would have sent them.
 
 ## Tutor tab
-- Options (in `cw.tutor.v1` with level/group/stats; `TUTOR_OPTS`/`TUTOR_DEFAULTS` in `app.js`):
+- Options live in Settings → Tutor (the tab's Options button opens it via `openSettings('tutor')`). Saved in `cw.tutor.v1` with level/group/stats; `TUTOR_OPTS`/`TUTOR_DEFAULTS` in `app.js`:
+  - `example`: `play` (first, the default) / `delay` (only if you haven't sent anything after `exampleDelay` s, and not within 1.5 s of paddle activity) / `off`. Intro rounds of a new letter always play; Replay always plays.
+  - `hints`: `show` / `delay` (after `hintDelay` s of your turn) / `hide` for the dit/dah rhythm. `hide` also drops rhythms from the intro and miss feedback. The two delays are independent.
   - `miss`: `drill` (default) drills each missed letter alone until it's right `streak` times in a row (default 3), then a missed group once more (it must be right to move on; a miss there drills again). `retry` is the old behaviour: one retry, then move on. Drill rounds (`tutor.fix`) don't count toward the 9-of-10 level-up; Skip ends the drill.
-  - `wait`: seconds after a right answer before the next one plays. A complete, right answer is judged as soon as its last letter arrives.
-  - `hints`: `show` / `delay` (after `hintDelay` s of your turn) / `hide` for the dit/dah rhythm. `hide` also drops rhythms from the intro and miss feedback.
-- Sending during the example breaks in: the board stops playback and sends `pd` with `brk`.
+  - `wait`: seconds after a right answer before the next one. A complete, right answer is judged as soon as its last letter arrives.
+- A round: `present()` → `play()` (example) and/or `turn()` (your turn). Sending during the example breaks in: the board stops playback and sends `pd` with `brk`.
 
 ## Conventions
 - Charts follow the dataviz skill palette (validated).
