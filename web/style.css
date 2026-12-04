@@ -397,6 +397,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .k-advice.none { color: var(--ink2); }
 .sw-contact { background: var(--ink2); opacity: 0.55; height: 8px !important; }
 .sw-squeeze { background: var(--ink2); height: 8px !important; }
+.sw-chatter { width: 2px !important; height: 12px !important; background: var(--crit); border-radius: 0 !important; }
 .sw-cutoff { width: 0 !important; height: 12px !important; border-left: 1.5px dashed var(--ink2); background: none !important; border-radius: 0 !important; }
 /* ---------- self-test ---------- */
 .st-bar { height: 6px; border-radius: 3px; background: var(--grid); overflow: hidden; margin: 12px 0 4px; }
