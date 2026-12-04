@@ -1825,6 +1825,7 @@ const tutor = {
   heard: false,     // the example has played this round
   hintShown: false, revealed: false, hintArmed: false, hintTimer: null, exTimer: null,
   sent: [], res: [], listenT: 0, lastT: 0, timer: null,
+  slip: null,       // what you sent before correcting yourself this round (a wrong try, or anything before <HH>)
 
   load() {
     try { Object.assign(this, JSON.parse(localStorage.getItem(TSTORE)) || {}); } catch { /* ignore */ }
@@ -1928,6 +1929,7 @@ const tutor = {
   present(sound = false) {
     this.clearTimers();
     this.sent = [];
+    this.slip = null;
     this.heard = false;
     this.hintArmed = false;
     this.hintShown = false;
@@ -1998,29 +2000,50 @@ const tutor = {
   },
   onChar(L) {
     if (this.st !== 'listening') return;
-    this.sent.push(L);
+    const T = this.target;
     this.lastT = performance.now();
-    renderTarget(this.target, this.sent);
-    // All of it, and all right: no need to wait and see whether more is coming.
-    if (this.sent.length === this.target.length && this.sent.every((s, i) => s.c === this.target[i])) this.judge();
+    // <HH> (8+ dits, "error"): forget what came before and start over.
+    if (L.c === '<HH>') {
+      if (this.sent.length) this.slip = [...(this.slip || []), ...this.sent.map((s) => s.c)];
+      this.sent = [];
+      renderTarget(T, this.sent);
+      return;
+    }
+    this.sent.push(L);
+    renderTarget(T, this.sent);
+    // The whole target, right, at the end of what you sent: judge it now. If something came
+    // before it, you corrected yourself (a wrong try, then the right one straight away).
+    const tail = this.sent.slice(-T.length);
+    if (tail.length === T.length && tail.every((s, i) => s.c === T[i])) {
+      if (this.sent.length > T.length) {
+        this.slip = [...(this.slip || []), ...this.sent.slice(0, -T.length).map((s) => s.c)];
+        this.sent = tail;
+      }
+      this.judge();
+    }
   },
+  // A wrong answer waits a little longer (and not while the paddle is in use) so you can correct it.
   tick() {
     if (this.st !== 'listening') return;
     const now = performance.now();
-    if (this.sent.length >= this.target.length && now - this.lastT > Math.max(1000, 6 * board.unitMs)) this.judge();
-    else if (this.sent.length && now - this.lastT > Math.max(3000, 14 * board.unitMs)) this.judge();
+    const lastKey = clock.offset === null ? -Infinity : tl.lastActivity + clock.offset;
+    const idle = now - Math.max(this.lastT, lastKey);
+    if (this.sent.length >= this.target.length && idle > Math.max(1500, 10 * board.unitMs)) this.judge();
+    else if (this.sent.length && idle > Math.max(3000, 14 * board.unitMs)) this.judge();
   },
 
   judge() {
     const T = this.target, S = this.sent;
     const ok = S.length === T.length && S.every((s, i) => s.c === T[i]);
+    const fixed = ok && !!this.slip;   // right, after correcting yourself: no drill, but it isn't a clean right
     const want = T.map((c) => MORSE[c]).join(''), got = S.map((s) => s.p).join('');
     const spacing = !ok && want === got;   // right dits and dahs, split in the wrong places
     const showRh = this.rhOn();
     clearTimeout(this.hintTimer);
     clearTimeout(this.exTimer);
     this.revealed = true;
-    let html = ok ? '<span class="ok">✓ Correct.</span>' : '<span class="no">✗ Not quite.</span>';
+    let html = fixed ? `<span class="ok">✓ Corrected.</span> You sent ${this.slip.map(esc).join(' ')} first, so it doesn't count as right.`
+      : ok ? '<span class="ok">✓ Correct.</span>' : '<span class="no">✗ Not quite.</span>';
 
     const rushed = S.slice(1).filter((s) => s.gap >= 0 && s.gap < SHORT).length;
     const long = S.slice(1).filter((s) => s.gap > LONG && s.gap <= WORD).length;
@@ -2052,14 +2075,14 @@ const tutor = {
       const s = (this.stats[c] ||= { n: 0, ok: 0 });
       const right = !!S[i] && S[i].c === c && S.length === T.length;
       s.n++;
-      if (right) s.ok++;
-      const note = this.climb(c, right);
+      if (right && !fixed) s.ok++;
+      const note = fixed ? ((s.run = 0), '') : this.climb(c, right);
       if (note) notes.push(`${esc(c)}: ${note}`);
     });
 
     const waitMs = this.wait * 1000;
     let pause = ok ? waitMs : Math.max(1400, waitMs);
-    const counted = !this.isIntro && !this.fix;   // drill rounds don't count toward the next letter
+    const counted = !this.isIntro && !this.fix && !fixed;   // drill rounds and corrections don't count toward the next letter
     if (counted) {
       this.res.push(ok);
       if (this.res.length > 10) this.res.shift();
@@ -2076,7 +2099,8 @@ const tutor = {
     }
 
     if (notes.length) html += `<br><span class="t-stage">${notes.join(' · ')}.</span>`;
-    if (this.miss === 'drill') html += this.drillStep(ok, T, missed);
+    if (fixed) html += this.fixedStep();
+    else if (this.miss === 'drill') html += this.drillStep(ok, T, missed);
     else if (ok) this.retry = false;
     else if (++this.fails < 2) { this.retry = true; html += ' Try again.'; }
     else { this.retry = false; html += ' Moving on.'; }
@@ -2094,6 +2118,14 @@ const tutor = {
     }, pause);
   },
 
+  // A self-corrected answer: no new drill, but a drill round has to be clean to count.
+  fixedStep() {
+    this.retry = false;
+    const f = this.fix;
+    if (!f) return '';
+    if (f.queue.length) return ` Still ${f.run} of ${this.streak} in a row.`;
+    return ' The group once more.';
+  },
   // Drill mode: a missed letter is played alone until it's right `streak` times in a
   // row; then a missed group comes back once more, and must be right to move on.
   // Returns text for the message.

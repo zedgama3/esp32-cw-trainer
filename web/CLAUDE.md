@@ -38,6 +38,7 @@ The training page: live timing strip, gap histogram, in-browser tutor, history i
   - `hints`: `show` / `delay` (after `hintDelay` s of your turn) / `hide` for the dit/dah rhythm. `hide` also drops rhythms from the intro and miss feedback. The two delays are independent.
   - `miss`: `drill` (default) drills each missed letter alone until it's right `streak` times in a row (default 3), then a missed group once more (it must be right to move on; a miss there drills again). `retry` is the old behaviour: one retry, then move on. Drill rounds (`tutor.fix`) don't count toward the 9-of-10 level-up; Skip ends the drill.
   - `wait`: seconds after a right answer before the next one. A complete, right answer is judged as soon as its last letter arrives.
+- Correcting yourself (`tutor.slip`): if the right target arrives at the end of what you sent (a wrong try, then the right one), or after `<HH>` (8+ dits, which clears what came before), it's judged at once as **Corrected**: no drill starts, but it isn't a clean right (no `ok` in stats, the smart run resets, no score dot, and a drill streak doesn't advance). A wrong answer is judged only after `max(1.5 s, 10 dits)` with no letters and no paddle activity, which leaves time to start the correction.
 - A round: `present()` → `play()` (example) and/or `turn()` (your turn). Sending during the example breaks in: the board stops playback and sends `pd` with `brk`.
 
 ## Conventions
