@@ -50,6 +50,8 @@ const tokens = (t) => (String(t).toUpperCase().match(/<[A-Z]{2}>|[^<>]/g) || [])
 function rhythm(p) {
   return [...p].map((e, i) => (e === '-' ? 'dah' : i === p.length - 1 ? 'dit' : 'di')).join('-');
 }
+// The rhythm under a target letter (Practice and Tutor): bars drawn to time (prefs.rh 'bars') or words ('words').
+function rhHTML(p) { return prefs.rh === 'words' ? rhythm(p) : patHTML(p, rhythm(p)); }
 function gapZone(g) {
   if (g < MERGE) return 'crit';
   if (g < SHORT) return 'warn';
@@ -804,7 +806,7 @@ function applyGapScale() {
 // shows number boxes instead, and only then can sending's Farnsworth be set apart.
 const PSTORE = 'cw.presets.v1', USTORE = 'cw.ui.v1';
 // Page preferences (Settings → Diagnostics), saved with the speed mode in cw.ui.v1
-const prefs = { raw: true, log: false, fold: null, awake: true };
+const prefs = { raw: true, log: false, fold: null, awake: true, rh: 'bars' };
 const DEFAULT_PRESETS = [
   { name: 'Gentle start', w: 12, f: 5, d: 'Slow, roomy letters for your very first sessions. Move up once a few letters feel familiar.' },
   { name: 'First letters', w: 15, f: 6, d: 'Learning your first letters, with lots of thinking time between them.' },
@@ -829,11 +831,12 @@ const presets = {
       prefs.log = !!u.log;
       if (Array.isArray(u.fold)) prefs.fold = u.fold;
       prefs.awake = u.awake ?? true;
+      prefs.rh = u.rh === 'words' ? 'words' : 'bars';
     } catch { /* ignore */ }
     if (!prefs.fold) prefs.fold = [...FOLD_DEFAULT];
   },
   save() { localStorage.setItem(PSTORE, JSON.stringify(this.list)); },
-  saveUi() { localStorage.setItem(USTORE, JSON.stringify({ manual: this.manual, raw: prefs.raw, log: prefs.log, fold: prefs.fold, awake: prefs.awake })); },
+  saveUi() { localStorage.setItem(USTORE, JSON.stringify({ manual: this.manual, raw: prefs.raw, log: prefs.log, fold: prefs.fold, awake: prefs.awake, rh: prefs.rh })); },
   // 0 and anything >= letters both mean "no stretch"
   norm: (w, f) => (f > 0 && f < w ? f : 0),
   label(p) { return `${p.name}: ${p.w}${this.norm(p.w, p.f) ? '/' + p.f : ''} WPM`; },
@@ -1028,6 +1031,13 @@ function bindSettings() {
   $('setAwake').checked = prefs.awake;
   if (!('wakeLock' in navigator)) { $('setAwake').disabled = true; $('awakeNote').textContent = 'This browser can\'t keep the screen on.'; }
   $('setAwake').addEventListener('change', () => { prefs.awake = $('setAwake').checked; presets.saveUi(); awake.sync(); });
+  $('setRh').value = prefs.rh;
+  $('setRh').addEventListener('change', () => {
+    prefs.rh = $('setRh').value;
+    presets.saveUi();
+    renderDrill();
+    if (renderTarget.last) renderTarget(...renderTarget.last);
+  });
   $('setSwap').addEventListener('change', () => {
     if ($('setSwap').checked !== !!board.cfg.swap) conn.send('x');
   });
@@ -1816,7 +1826,7 @@ function renderDrill() {
     const done = drill.pos >= W.length;
     tiles = W.map((c, i) => {
       const cls = drill.marks[i] === 'ok' ? ' ok' : drill.marks[i] === 'fix' ? ' fix' : !done && i === drill.pos ? (drill.missAt ? ' now no' : ' now') : '';
-      return `${SP[i] ? '<div class="t-sp" title="word space"></div>' : ''}<div class="t-letter${c.length > 1 ? ' ps' : ''}${cls}"><div class="big">${esc(c)}</div><div class="rh">${rhythm(pat(c))}</div></div>`;
+      return `${SP[i] ? '<div class="t-sp" title="word space"></div>' : ''}<div class="t-letter${c.length > 1 ? ' ps' : ''}${cls}"><div class="big">${esc(c)}</div><div class="rh">${rhHTML(pat(c))}</div></div>`;
     }).join('');
     pend = done ? '<span class="pend">Send the first letter to go again.</span>'
       : drill.pos === 0 && !drill.missAt ? `<span class="pend">Send ${esc(W[0])}. Take your time: one letter at a time.</span>`
@@ -1830,7 +1840,7 @@ function renderDrill() {
         const v = g === null ? null : SP[i] ? wordGapVerdict(g) : gapVerdict(g);
         gap = `<div class="t-gap${SP[i] ? ' word' : ''}">${gaugeHTML(g, [], true, SP[i] ? GAUGE_WORD : GAUGE_LETTER)}<span>${v ? `<b>${v.head}</b>` : SP[i] ? 'word space, 7 dits' : 'letter gap, 3 dits'}</span></div>`;
       }
-      return `${gap}<div class="t-letter${c.length > 1 ? ' ps' : ''}"><div class="big">${esc(c)}</div><div class="rh">${rhythm(pat(c))}</div></div>`;
+      return `${gap}<div class="t-letter${c.length > 1 ? ' ps' : ''}"><div class="big">${esc(c)}</div><div class="rh">${rhHTML(pat(c))}</div></div>`;
     }).join('');
     pend = drill.got.length
       ? `${drill.got.map((g) => esc(g.c)).join('')} <span class="pend">${drill.waitFix ? 'correct it now, or wait' : '…'}</span>`
@@ -1845,7 +1855,10 @@ function renderDrill() {
 }
 
 // ---------- Morse reference (side panel on wide screens) ----------
-function patHTML(p) { return `<span class="pt">${[...p].map((e) => `<i class="${e === '-' ? 'dah' : 'dit'}"></i>`).join('')}</span>`; }
+// Dits and dahs drawn to time: dah = 3 dits, the space between them = 1 dit (the --u unit in CSS).
+function patHTML(p, label = '') {
+  return `<span class="pt"${label ? ` role="img" aria-label="${label}" title="${label}"` : ''}>${[...p].map((e) => `<i class="${e === '-' ? 'dah' : 'dit'}"></i>`).join('')}</span>`;
+}
 function renderRef() {
   const el = $('ref');
   if (!el) return;
@@ -2357,6 +2370,7 @@ const tutor = {
 };
 
 function renderTarget(T, S, judged = false) {
+  renderTarget.last = [T, S, judged];   // to redraw when the rhythm style changes
   const row = $('tTarget');
   const parts = [];
   T.forEach((c, i) => {
@@ -2367,7 +2381,7 @@ function renderTarget(T, S, judged = false) {
     }
     const got = S && S[i] ? S[i].c : '';
     const cls = judged ? (got === c && S.length === T.length ? 'ok' : 'no') : '';
-    parts.push(`<div class="t-letter ${cls}"><div class="big">${esc(c)}</div><div class="rh">${tutor.showsHint(c) ? rhythm(MORSE[c]) : '&nbsp;'}</div>
+    parts.push(`<div class="t-letter ${cls}"><div class="big">${esc(c)}</div><div class="rh">${tutor.showsHint(c) ? rhHTML(MORSE[c]) : '&nbsp;'}</div>
       <div class="got">${got ? `you: ${esc(got)}` : '&nbsp;'}</div></div>`);
   });
   if (S && S.length > T.length) {

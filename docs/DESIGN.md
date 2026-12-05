@@ -99,8 +99,8 @@ Placeholders: `{URCALL} {URNAME} {MYCALL} {MYNAME} {MYQTH} {RST} {MYRIG} {MYANT}
 - **For real conversation without a phone:** a Raspberry Pi 5 running a 0.5–1B-parameter quantized model with llama.cpp. Bigger device, much more battery.
 
 ## Build order
-1. ESP32 keyer + sidetone + decoder, with output to the serial monitor ← **current step**
-2. BLE text link to a minimal phone client (Chrome on Android supports Web Bluetooth, so a web page works for the first version)
+1. ESP32 keyer + sidetone + decoder, with output to the serial monitor (done)
+2. BLE text link to a minimal phone client (Chrome on Android supports Web Bluetooth, so a web page works for the first version) ← **current step** (works from a PC; Android test next)
 3. Agent + templates (the scripted QSO partner). This can run on the phone or on the ESP32.
 4. LLM wording: on the phone or cloud with a full LLM, and/or a tiny QSO-only model on an S3/P4
 5. Internet QSOs (Vail repeater or peer-to-peer) with the phone as the relay

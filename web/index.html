@@ -223,6 +223,13 @@
         <span>Screen</span>
         <div><label class="chk"><input type="checkbox" id="setAwake"> Keep the screen on while connected</label><div class="sub" id="awakeNote">So your phone doesn't lock mid-practice. Saved in this browser.</div></div>
 
+        <label for="setRh">Rhythm</label>
+        <div><select id="setRh">
+            <option value="bars">Bars</option>
+            <option value="words">Words (dah-di-dah)</option>
+          </select>
+          <div class="sub">How the dits and dahs under each target letter are shown. Bars are drawn to time: a dah is 3 dits long. The words are in the tooltip, and the feedback always uses words. Saved in this browser.</div></div>
+
         <span id="speedModeLbl">Speed</span>
         <div role="radiogroup" aria-labelledby="speedModeLbl">
           <label class="chk"><input type="radio" name="speedMode" value="presets"> Presets</label>
@@ -331,7 +338,7 @@
             <option value="hide">Hide</option>
           </select>
           <span class="inline" id="tHintDelayLbl"><span class="t-smartnote">When it waits:</span> after <select id="tHintDelay"></select></span>
-          <div class="sub">The rhythm under each letter, like "dah-dah". The delay counts from the start of your turn. Hide also leaves it out of the feedback.</div></div>
+          <div class="sub">The rhythm under each letter (bars or words: Settings → General). The delay counts from the start of your turn. Hide also leaves it out of the feedback.</div></div>
 
         <label for="tMiss">On a miss</label>
         <div><select id="tMiss">
