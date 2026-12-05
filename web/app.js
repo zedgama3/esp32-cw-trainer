@@ -1035,8 +1035,8 @@ function bindSettings() {
   $('setRh').addEventListener('change', () => {
     prefs.rh = $('setRh').value;
     presets.saveUi();
-    renderDrill();
     if (renderTarget.last) renderTarget(...renderTarget.last);
+    renderTutor();
   });
   $('setSwap').addEventListener('change', () => {
     if ($('setSwap').checked !== !!board.cfg.swap) conn.send('x');
@@ -2461,7 +2461,7 @@ function renderTutor() {
   $('tGrid').innerHTML = KOCH.split('').map((c, i) => {
     const s = tutor.stats[c];
     const pct = s && s.n ? Math.round((100 * s.ok) / s.n) : null;
-    return `<div class="lg ${i < tutor.level ? '' : 'locked'}"><div class="l">${esc(c)}</div><div class="r">${rhythm(MORSE[c])}</div>
+    return `<div class="lg ${i < tutor.level ? '' : 'locked'}"><div class="l">${esc(c)}</div><div class="r">${rhHTML(MORSE[c])}</div>
       <div class="meter"><i style="width:${pct ?? 0}%"></i></div>
       <div class="n">${pct === null ? (i < tutor.level ? 'not tried yet' : 'locked') : `${pct}% of ${s.n}`}</div>
       ${showStage && i < tutor.level ? `<div class="n stage s${tutor.stage(c)}">${TUTOR_STAGES[tutor.stage(c)].name}</div>` : ''}</div>`;
