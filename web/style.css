@@ -205,6 +205,7 @@ h3 { font-size: 13.5px; margin: 0 0 6px; font-weight: 600; }
 .d-msg { margin-top: 6px; font-size: 14.5px; min-height: 44px; }
 .d-msg .ok { color: var(--good-text); font-weight: 650; }
 .d-msg .no { color: var(--crit); font-weight: 650; }
+.d-msg .pt, .t-msg .pt { margin: 0 3px; }
 .d-hist { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
 .d-hist .a {
   font: 600 13px ui-monospace, Consolas, monospace; padding: 2px 7px; border-radius: 6px; border: 1.5px solid;
@@ -255,7 +256,7 @@ h3 { font-size: 13.5px; margin: 0 0 6px; font-weight: 600; }
 .ri .rn { color: var(--ink2); font-size: 12px; margin-left: auto; text-align: right; }
 .ri.rw { gap: 12px; }
 .ri.rw .rn { margin-left: 0; text-align: left; }
-.pt { --u: 4px; display: inline-flex; align-items: center; gap: var(--u); flex-shrink: 0; }
+.pt { --u: 4px; display: inline-flex; vertical-align: middle; align-items: center; gap: var(--u); flex-shrink: 0; }
 .pt i { display: inline-block; height: var(--u); background: var(--ink); border-radius: var(--u); }
 .pt i.dit { width: var(--u); }
 .pt i.dah { width: calc(3 * var(--u)); }

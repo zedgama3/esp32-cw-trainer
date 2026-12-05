@@ -50,7 +50,7 @@ const tokens = (t) => (String(t).toUpperCase().match(/<[A-Z]{2}>|[^<>]/g) || [])
 function rhythm(p) {
   return [...p].map((e, i) => (e === '-' ? 'dah' : i === p.length - 1 ? 'dit' : 'di')).join('-');
 }
-// The rhythm under a target letter (Practice and Tutor): bars drawn to time (prefs.rh 'bars') or words ('words').
+// The rhythm under target letters and in feedback (Practice and Tutor): bars drawn to time (prefs.rh 'bars') or words ('words').
 function rhHTML(p) { return prefs.rh === 'words' ? rhythm(p) : patHTML(p, rhythm(p)); }
 function gapZone(g) {
   if (g < MERGE) return 'crit';
@@ -1668,7 +1668,7 @@ const drill = {
     } else {
       if (!this.missAt) this.miss.push(c);
       this.missAt = true; this.wrong = L;
-      this.msgHtml = `<span class="no">✗ ${L.c === '*' ? 'Not a letter' : esc(L.c)}</span> (<b>${rhythm(L.p)}</b>); ${esc(c)} is <b>${rhythm(pat(c))}</b>.${keyingWhy(L, pat(c))} Send ${esc(c)} again.`;
+      this.msgHtml = `<span class="no">✗ ${L.c === '*' ? 'Not a letter' : esc(L.c)}</span> (<b>${rhHTML(L.p)}</b>); ${esc(c)} is <b>${rhHTML(pat(c))}</b>.${keyingWhy(L, pat(c))} Send ${esc(c)} again.`;
     }
     renderDrill();
   },
@@ -1769,9 +1769,9 @@ const drill = {
       else {
         const i = W.findIndex((c, k) => !G[k] || G[k].c !== c);
         const g = G[i], c = W[i];
-        if (!g) h += ` You stopped before ${esc(c)} (${rhythm(pat(c))}). Keep it going: pauses longer than a word space end the try.`;
+        if (!g) h += ` You stopped before ${esc(c)} (${rhHTML(pat(c))}). Keep it going: pauses longer than a word space end the try.`;
         else {
-          h += ` You sent ${g.c === '*' ? 'something that isn’t a letter' : esc(g.c)} (<b>${rhythm(g.p)}</b>); ${esc(c)} is <b>${rhythm(pat(c))}</b>.`;
+          h += ` You sent ${g.c === '*' ? 'something that isn’t a letter' : esc(g.c)} (<b>${rhHTML(g.p)}</b>); ${esc(c)} is <b>${rhHTML(pat(c))}</b>.`;
           h += keyingWhy(g, pat(c));
           h += ' To fix one on the air, send the right letter straight away, or 8 dits (HH) and the word again.';
         }
@@ -2006,7 +2006,7 @@ const tutor = {
   },
   // Rhythms in messages (intro, feedback): left out only when hints are hidden for good.
   rhOn() { return this.smart === 'on' || this.hints !== 'hide'; },
-  rh(c) { return this.rhOn() ? ` · ${rhythm(MORSE[c])}` : ''; },
+  rh(c) { return this.rhOn() ? ` · ${rhHTML(MORSE[c])}` : ''; },
   stage(c) { return (this.stats[c] && this.stats[c].lv) || 0; },
   // What the Example and hint settings come to for this target / letter.
   exampleMode() {
@@ -2255,7 +2255,7 @@ const tutor = {
           const w = T[i], g = S[i];
           if (w && g && g.c === w) continue;
           if (w && !missed.includes(w)) missed.push(w);
-          const rw = showRh && w ? ` (${rhythm(MORSE[w])})` : '', rg = showRh && g ? ` (${rhythm(g.p)})` : '';
+          const rw = showRh && w ? ` (${rhHTML(MORSE[w])})` : '', rg = showRh && g ? ` (${rhHTML(g.p)})` : '';
           parts.push(`letter ${i + 1}: wanted <b>${esc(w ?? '–')}</b>${rw}, you sent <b>${esc(g ? g.c : 'nothing')}</b>${rg}`);
         }
         html += ' ' + parts.join('; ') + '.';
