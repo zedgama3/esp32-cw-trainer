@@ -1,0 +1,10 @@
+# The screen (LVGL) is only built for the watch; the C6 board has no display.
+dependencies:
+  espressif/esp_lvgl_port:
+    version: "^2.6"
+    rules:
+      - if: "target == esp32s3"
+  lvgl/lvgl:
+    version: "^9.2"
+    rules:
+      - if: "target == esp32s3"

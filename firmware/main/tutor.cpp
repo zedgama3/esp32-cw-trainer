@@ -43,6 +43,26 @@ void Tutor::printf_(const char* fmt, ...) {
   if (print_) print_(buf);
 }
 
+Tutor::Phase Tutor::phase() const {
+  switch (st_) {
+    case St::Playing: return Phase::Playing;
+    case St::Listening: return Phase::Listening;
+    case St::Pause: return Phase::Result;
+    default: return Phase::Off;
+  }
+}
+
+int Tutor::recentGood() const {
+  int good = 0;
+  for (int i = 0; i < res_n_; i++) good += res_[i];
+  return good;
+}
+
+void Tutor::setNote(const char* s) {
+  snprintf(note_, sizeof(note_), "%s", s);
+  rev_++;
+}
+
 uint32_t Tutor::rand_() {  // xorshift32
   rng_ ^= rng_ << 13;
   rng_ ^= rng_ >> 17;
@@ -83,6 +103,7 @@ void Tutor::start(uint32_t now) {
 void Tutor::stop() {
   if (st_ != St::Off) printf_("\n=== Tutor stopped ===\n");
   st_ = St::Off;
+  setNote("");
 }
 
 void Tutor::introduce() {
@@ -91,6 +112,7 @@ void Tutor::introduce() {
   rhythmOf(c, r, sizeof(r));
   printf_("New letter: %c  %s\n", c, r);
   intro_left_ = kIntroCount;
+  new_letter_ = true;
 }
 
 void Tutor::nextTarget(uint32_t now) {
@@ -125,6 +147,11 @@ void Tutor::playTarget() {
   }
   printf_(")\n");
   st_ = St::Playing;
+  sent_n_ = 0;
+  if (new_letter_) setNote("New letter");
+  else if (!retry_shown_) setNote("Listen");
+  new_letter_ = retry_shown_ = false;
+  rev_++;
   if (play_) play_(target_);
 }
 
@@ -143,6 +170,7 @@ void Tutor::onPlayDone(uint32_t now) {
   sent_n_ = 0;
   listen_t_ = now;
   nudged_ = false;
+  setNote("Your turn");
   printf_("Your turn: ");
 }
 
@@ -156,6 +184,7 @@ void Tutor::onChar(const char* text, const char* pattern, float gap, uint32_t no
   }
   printf_("%s ", text);
   last_t_ = now;
+  rev_++;
 }
 
 void Tutor::update(uint32_t now) {
@@ -209,6 +238,7 @@ void Tutor::judge(uint32_t now) {
     printf_("\n");
   }
 
+  const char* why = nullptr;  // spacing problem, for the screen
   if (!ok) {
     // Same dits and dahs, split differently? Then it's a spacing problem.
     char want[64] = {0}, got[64] = {0};
@@ -221,12 +251,16 @@ void Tutor::judge(uint32_t now) {
     for (int i = 0; i < sent_n_; i++) strncat(got, sent_[i].pat, sizeof(got) - strlen(got) - 1);
 
     if (strcmp(want, got) == 0) {
-      if (sent_n_ < n_)
+      if (sent_n_ < n_) {
+        why = "Letters ran together";
         printf_("   Right dits and dahs, but letters ran together. Leave about 3 dits of silence between letters.\n");
-      else if (sent_n_ > n_)
+      } else if (sent_n_ > n_) {
+        why = "A letter got split";
         printf_("   Right dits and dahs, but a letter got split. Keep each letter's dits and dahs together.\n");
-      else
+      } else {
+        why = "Pauses in the wrong places";
         printf_("   Right dits and dahs, but split in the wrong places. Listen to where the pauses fall.\n");
+      }
     } else {
       int m = n_ > sent_n_ ? n_ : sent_n_;
       for (int i = 0; i < m; i++) {
@@ -243,6 +277,7 @@ void Tutor::judge(uint32_t now) {
   }
 
   uint32_t pause = kPauseMs;
+  bool levelUp = false;
   if (!is_intro_) {
     res_[res_i_] = ok;
     res_i_ = (res_i_ + 1) % kWindow;
@@ -254,6 +289,7 @@ void Tutor::judge(uint32_t now) {
       level_++;
       res_n_ = res_i_ = 0;
       printf_("\n*** Level up! %d letters. ***\n", level_);
+      levelUp = true;
       introduce();
       pause = 2 * kPauseMs;
     }
@@ -268,6 +304,12 @@ void Tutor::judge(uint32_t now) {
     printf_("   Moving on.\n");
     retry_ = false;
   }
+  last_ok_ = ok;
+  retry_shown_ = retry_;  // the replay keeps this round's note on screen
+  if (levelUp) setNote("Level up!");
+  else if (ok) setNote("Correct");
+  else if (why) setNote(why);
+  else setNote(retry_ ? "Try again" : "Moving on");
   st_ = St::Pause;
   pause_until_ = now + pause;
 }

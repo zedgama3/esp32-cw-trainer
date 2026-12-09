@@ -61,6 +61,7 @@
 #include "player.h"
 #include "selftest.h"
 #include "tutor.h"
+#include "ui.h"
 
 namespace {
 
@@ -73,6 +74,7 @@ struct Settings {
   bool json;
   uint8_t fsend;   // Farnsworth overall WPM expected in your sending (used when !flink)
   bool flink;      // sending uses the same Farnsworth as playback
+  char hint;       // screen only: rhythm under the tutor's letters, 'B' bars, 'W' words, 'O' off
 };
 
 uint8_t sendFarns(const Settings& s) { return s.flink ? s.farns : s.fsend; }
@@ -131,6 +133,13 @@ KeyerMode modeFrom(char m) {
     case 'S': return KeyerMode::Straight;
     default:  return KeyerMode::IambicB;
   }
+}
+
+// ---------- board pins that only need a fixed level ----------
+[[maybe_unused]] void boardPinHold(int pin, int level) {
+  gpio_set_level((gpio_num_t)pin, level);
+  gpio_set_direction((gpio_num_t)pin, GPIO_MODE_OUTPUT);
+  gpio_set_level((gpio_num_t)pin, level);
 }
 
 // ---------- sidetone (LEDC) ----------
@@ -423,7 +432,7 @@ void loadSettings() {
   ESP_ERROR_CHECK(err);
   ESP_ERROR_CHECK(nvs_open("cw", NVS_READWRITE, &g_nvs));
 
-  g_cfg = {DEFAULT_WPM, DEFAULT_FARNSWORTH, DEFAULT_PITCH_HZ, DEFAULT_MODE, false, true, DEFAULT_FARNSWORTH, true};
+  g_cfg = {DEFAULT_WPM, DEFAULT_FARNSWORTH, DEFAULT_PITCH_HZ, DEFAULT_MODE, false, true, DEFAULT_FARNSWORTH, true, 'B'};
   uint8_t u8;
   uint16_t u16;
   int8_t i8;
@@ -435,6 +444,7 @@ void loadSettings() {
   if (nvs_get_u8(g_nvs, "json", &u8) == ESP_OK) g_cfg.json = u8;
   if (nvs_get_u8(g_nvs, "fsendw", &u8) == ESP_OK && u8 <= MAX_WPM) g_cfg.fsend = u8;
   if (nvs_get_u8(g_nvs, "flink", &u8) == ESP_OK) g_cfg.flink = u8;
+  if (nvs_get_u8(g_nvs, "hint", &u8) == ESP_OK && (u8 == 'B' || u8 == 'W' || u8 == 'O')) g_cfg.hint = (char)u8;
   if (nvs_get_u8(g_nvs, "tlevel", &u8) == ESP_OK) g_tutor.setLevel(u8);
   if (nvs_get_u8(g_nvs, "tgroup", &u8) == ESP_OK) g_tutor.setGroup(u8);
 }
@@ -448,6 +458,7 @@ void saveSettings() {
   nvs_set_u8(g_nvs, "json", g_cfg.json);
   nvs_set_u8(g_nvs, "fsendw", g_cfg.fsend);
   nvs_set_u8(g_nvs, "flink", g_cfg.flink);
+  nvs_set_u8(g_nvs, "hint", (uint8_t)g_cfg.hint);
   nvs_set_u8(g_nvs, "tlevel", (uint8_t)g_tutor.level());
   nvs_set_u8(g_nvs, "tgroup", (uint8_t)g_tutor.group());
   nvs_commit(g_nvs);
@@ -531,6 +542,13 @@ void jsonStr(const char* p) {
 
 void printSelfTest(const Event& e) {
   int n = selftest::count();
+  {
+    char line[72];
+    if (e.st == -1) snprintf(line, sizeof(line), "\nSelf-test, %d cases, about 40 s\n", n);
+    else if (e.st < 0) snprintf(line, sizeof(line), "%s: %u of %d passed\n", e.st == -3 ? "Stopped" : "Done", (unsigned)e.st_ok, n);
+    else snprintf(line, sizeof(line), "%s %s\n", e.st_ok ? "ok" : "FAIL", selftest::info(e.st).title);
+    uiLog(line);
+  }
   if (e.st == -1) {
     if (g_web) outf("{\"t\":\"st\",\"start\":1,\"n\":%d}\n", n);
     else outf("\nSelf-test: %d cases, about 40 s. Hands off the paddle. (z 0 stops)\n", n);
@@ -566,6 +584,8 @@ void report(const char* fmt, ...) {
   va_start(ap, fmt);
   vsnprintf(buf, sizeof(buf), fmt, ap);
   va_end(ap);
+  uiLog(buf);
+  uiLog("\n");
   if (!g_web) {
     outf("\n%s\n", buf);
     return;
@@ -615,6 +635,10 @@ void handleCommand(const char* line) {
       g_cfg.flink = false;
       break;
     case 'j': g_cfg.json = !g_cfg.json; break;
+    case 'h':
+      if (arg != 'B' && arg != 'W' && arg != 'O') { report("Hints (on the screen) must be b (bars), w (words) or o (off)"); return; }
+      g_cfg.hint = arg;
+      break;
     case 't':
       outf("\nBuzzer test, 1.5 s each: [1] I/O steady HIGH  [2] I/O steady LOW  [3] 600 Hz  [4] 2500 Hz\n"
              "Active buzzer: beeps by itself in step 1 or 2. Passive: only clicks there, plays tones in 3 and 4.\n");
@@ -646,8 +670,8 @@ void handleCommand(const char* line) {
         g_web = true;
         const esp_app_desc_t* app = esp_app_get_description();
         // ver: the git commit the firmware was built from (from git describe; -dirty = uncommitted changes).
-        outf("\n{\"t\":\"hello\",\"fw\":\"cw-trainer\",\"proto\":1,\"ver\":\"%s\",\"built\":\"%s %s\"}\n",
-             app->version, app->date, app->time);
+        outf("\n{\"t\":\"hello\",\"fw\":\"cw-trainer\",\"proto\":1,\"ver\":\"%s\",\"built\":\"%s %s\",\"board\":\"%s\"}\n",
+             app->version, app->date, app->time, BOARD_NAME);
       } else {
         g_web = false;
         outf("\nWeb mode off.\n");
@@ -678,7 +702,7 @@ void handleCommand(const char* line) {
     case '?': break;
     default:
       if (g_web) { report("unknown command"); return; }
-      outf("\nCommands: w <wpm>, f <wpm> (Farnsworth), k <wpm>|= (sending Farnsworth, = links to f), p <hz>, m a|b|s, x (swap), j (JSON), t (buzzer test), z (self-test),\n"
+      outf("\nCommands: w <wpm>, f <wpm> (Farnsworth), k <wpm>|= (sending Farnsworth, = links to f), p <hz>, m a|b|s, x (swap), j (JSON), h b|w|o (screen hints), t (buzzer test), z (self-test),\n"
              "          e (tutor), r (replay), n (skip), q (quit tutor), l <level>, g <group>,\n"
              "          s <text> (play), o 1|0 (web mode), ?\n");
       return;
@@ -699,6 +723,41 @@ void drainEdges() {
     else
       outf("{\"t\":\"k\",\"d\":%u,\"s\":\"%c\",\"ts\":%" PRIu32 "}\n", (unsigned)ed.down, ed.src, ed.ts);
   }
+}
+
+// Sends the screen what it shows, when any of it changed.
+void uiSync() {
+  static UiState shown = {};
+  UiState s = {};
+  s.wpm = g_cfg.wpm;
+  s.farns = g_cfg.farns;
+  s.pitch = g_cfg.pitch;
+  s.mode = g_cfg.mode;
+  s.swap = g_cfg.swap;
+  s.hint = g_cfg.hint;
+  s.level = (uint8_t)g_tutor.level();
+  s.group = (uint8_t)g_tutor.group();
+  if (memcmp(&s, &shown, sizeof(s)) != 0) {
+    shown = s;
+    uiState(s);
+  }
+
+  static int rev = -1;
+  if (rev == g_tutor.rev()) return;
+  rev = g_tutor.rev();
+  UiTutor u = {};
+  u.phase = (uint8_t)g_tutor.phase();
+  u.ok = g_tutor.lastOk();
+  if (g_tutor.active()) {
+    snprintf(u.target, sizeof(u.target), "%s", g_tutor.target());
+    size_t n = 0;
+    for (int i = 0; i < g_tutor.sentCount() && n + 8 < sizeof(u.sent); i++)
+      n += (size_t)snprintf(u.sent + n, sizeof(u.sent) - n, i ? " %s" : "%s", g_tutor.sentText(i));
+  }
+  snprintf(u.note, sizeof(u.note), "%s", g_tutor.note());
+  u.good = (uint8_t)g_tutor.recentGood();
+  u.total = (uint8_t)g_tutor.recentTotal();
+  uiTutor(u);
 }
 
 // Collects one command line from one link (USB or BLE each have their own).
@@ -761,8 +820,10 @@ void consoleTask(void*) {
         else if (e.type == Event::PlayDone) g_tutor.onPlayDone(now);
       } else if (e.type == Event::Char) {
         outs(e.s);
+        uiDecoded(e.s);
       } else if (e.type == Event::Word) {
         printWord(e.word);
+        uiDecoded(" ");
       }
     }
     g_tutor.update(nowMs());
@@ -770,6 +831,10 @@ void consoleTask(void*) {
       savedLevel = g_tutor.level();
       saveSettings();
     }
+
+    char touch[16];
+    while (uiReadCommand(touch, sizeof(touch))) handleCommand(touch);
+    uiSync();
 
     uint8_t buf[32];
     int got = usbRead(buf, sizeof(buf));
@@ -785,12 +850,19 @@ void consoleTask(void*) {
 extern "C" void app_main(void) {
   // Console output goes to USB and BLE through out.*; the rare printf (logs, a
   // pitch error in the keyer task) still reaches USB through the driver.
+#ifdef PIN_SYS_EN
+  boardPinHold(PIN_SYS_EN, 1);  // first thing: latch the power on
+#endif
+#ifdef PIN_LCD_BL
+  boardPinHold(PIN_LCD_BL, 0);
+#endif
   outInit();
   usb_serial_jtag_vfs_use_driver();
 
   g_tutor.begin(tutorPrint, tutorPlay, esp_random());
   loadSettings();
   toneInit();
+  uiInit(esp_app_get_description()->version);
   bleInit(BLE_NAME);
 
   g_events = xQueueCreate(16, sizeof(Event));

@@ -44,6 +44,18 @@ class Tutor {
 
   static const int kMaxGroup = 5;
 
+  // What a screen needs to draw the round (the serial text is unchanged).
+  enum class Phase : uint8_t { Off, Playing, Listening, Result };
+  Phase phase() const;
+  const char* target() const { return target_; }      // letters to send back
+  int sentCount() const { return sent_n_; }
+  const char* sentText(int i) const { return sent_[i].text; }
+  bool lastOk() const { return last_ok_; }             // Result: the round was right
+  const char* note() const { return note_; }           // short message for the round ("Try again", ...)
+  int recentGood() const;
+  int recentTotal() const { return res_n_; }
+  uint16_t rev() const { return rev_; }                // changes whenever any of the above may have
+
  private:
   enum class St : uint8_t { Off, Playing, Listening, Pause };
   struct Sent { char text[6]; char pat[10]; float gap; };
@@ -78,4 +90,10 @@ class Tutor {
 
   bool res_[kWindow] = {false};
   int res_n_ = 0, res_i_ = 0;
+
+  void setNote(const char* s);
+  bool last_ok_ = false;
+  bool new_letter_ = false, retry_shown_ = false;
+  char note_[40] = {0};
+  uint16_t rev_ = 0;
 };

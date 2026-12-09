@@ -1,0 +1,2 @@
+# ESP32-C6 Super Mini (C6FH4: 4 MB flash in the chip).
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y

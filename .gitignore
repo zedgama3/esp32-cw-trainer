@@ -4,3 +4,7 @@ firmware/sdkconfig.old
 firmware/managed_components/
 *:Zone.Identifier
 __pycache__/
+firmware/build-*/
+firmware/sdkconfig.*
+!firmware/sdkconfig.defaults*
+firmware/dependencies.lock

@@ -1,0 +1,11 @@
+# Waveshare ESP32-S3-Touch-LCD-1.69 (S3R8: 16 MB flash, 8 MB PSRAM; PSRAM is left off until something needs it).
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+
+# Screen (LVGL): text sizes beyond the default 14.
+CONFIG_LV_FONT_MONTSERRAT_16=y
+
+# The app with LVGL is close to 1 MB; the watch has 16 MB of flash, so use the 1.5 MB app layout.
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+CONFIG_LV_FONT_MONTSERRAT_20=y
+CONFIG_LV_FONT_MONTSERRAT_28=y
+CONFIG_LV_FONT_MONTSERRAT_48=y

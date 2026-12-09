@@ -16,7 +16,23 @@ These are the rules Claude Code follows in this repo. They apply to human contri
 | Piezo | 18 | LEDC tone, other leg to GND |
 | Jack sleeve | GND | |
 
+### Charger and battery pads
+- Charger: SOT23-5 linear Li-ion charger marked **LTH7** (LTC4054-4.2 or the Fuman LTH7R clone; same pinout, 4.2 V float). Datasheets are in Google Drive under `Hobbies/Electronics/ESP32-C6 Super Mini` (reviewed 2026-12-08). There is no board schematic there, so the wiring below is inferred, not confirmed.
+- **The green LED is the charger's CHRG status output, not a GPIO.** Firmware can't control it. It flashes constantly with no battery attached: the charge cycle ends as soon as the BAT capacitor reaches 4.2 V and restarts when it sags about 100–150 mV. Harmless. With a LiPo it should be on while charging and off when full.
+- Battery: the **B+ / B- pads are the only connection the board charges** (no JST socket). The 5V pin (regulated 5 V) and 3V3 pin (regulated 3.3 V only, never a bare LiPo) bypass the charger.
+- The charger only charges: neither datasheet lists over-discharge, short-circuit or reverse-battery protection. Use a protected cell and check polarity before soldering.
+- Charge current is set by the resistor on PROG (pin 5): I ≈ 1000 / R, up to 500 mA (LTH7R) or 800 mA (LTC4054). The value on this board hasn't been read; check it before using a cell under about 300 mAh.
+
 **Don't use:** GPIO 4, 5, 8, 9, 15 (strapping/boot; 8 = RGB LED, 15 = LED), 12/13 (USB), 16/17 (UART0). Free for new parts: 14, 19–23.
+
+## Second board: the watch (port started 2026-12-09, branch `s3-watch`)
+- **Waveshare ESP32-S3-Touch-LCD-1.69 V2** (ESP32-S3R8: dual core, 16 MB flash, 8 MB PSRAM, native USB 303a:1001 like the C6). On board: 240×280 ST7789V2 LCD, CST816T touch, QMI8658C motion sensor, PCF85063 clock, passive buzzer, Li-ion charger. Schematics, datasheets and the factory firmware dump are in Google Drive under `Hobbies/Electronics/ESP32-S3-Touch-LCD-1.69 (Waveshare watch)` and in `~/git/esp32-watch/docs/`.
+- One codebase, one build per chip: `config.h` picks the pins from the target; per-chip settings are in `firmware/sdkconfig.defaults.<target>`. Build the watch with `idf.py -B build-s3 -D SDKCONFIG=sdkconfig.s3 -D IDF_TARGET=esp32s3 build`. Keep the C6 build working.
+- Watch pins: dit 2 (pad TP8), dah 3 (TP9), buzzer 42, SYS_EN 41 (held HIGH to stay on when on battery), SYS_OUT 40 (PWR button), LCD DC/CS/SCL/SDA/RST/BL 4/5/6/7/8/15, I2C SCL/SDA 10/11, touch RST/INT 13/14, battery ADC 1. Spare pads: GPIO17, 18. **The buzzer pin must idle LOW** or the board heats up.
+- No pin header, only solder pads. Paddle not soldered yet; the self-test (`z`) passes 20/20 on GPIO2/3 without it. Screen: `ui.*` (LVGL 9 through `esp_lvgl_port`, S3 build only; other boards get empty functions). Home is four tiles (Tutor, Decode, Settings, Test); the Tutor page shows the target letters large with the rhythm under them (bars, words or off: `h b|w|o`). The tutor stays plain C++ and exposes the round through read-only accessors (`phase()`, `target()`, `note()`, `rev()`); the serial text is unchanged.
+- Screen rule: the UI never changes settings itself. A touch queues the same command line the serial console takes (`w 20`, `e`, `r`) and the console task runs it; `uiPrint` mirrors tutor and decoded text to the screen. The LVGL task is low priority on core 1 so it can't delay the keyer.
+- Every reset drops the board from WSL; keep `usbipd.exe attach --wsl --busid <id> --auto-attach` running in Windows.
+- Rule 6 (no on-device LLM) is about the C6; the watch has PSRAM, so it could be revisited there. Ask first.
 
 ## Toolchain
 - **ESP-IDF** (5.3 or newer), C++. ESP-IDF was chosen over Arduino: **don't use Arduino.** Use the IDF drivers directly: `driver/ledc.h`, `driver/gpio.h`, NVS, `driver/usb_serial_jtag.h`, and NimBLE for BLE.

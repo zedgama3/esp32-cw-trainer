@@ -65,6 +65,14 @@ idf.py build
 idf.py -p /dev/ttyACM0 flash monitor     # exit: Ctrl+] (or Ctrl+T then X in Windows Terminal)
 ```
 
+The same code builds for the Waveshare ESP32-S3-Touch-LCD-1.69 V2 (the "watch"). The pins follow the chip
+(`main/config.h`). Give it its own build folder and config file so the two boards don't overwrite each other
+(first time: `~/esp/esp-idf/install.sh esp32s3` for the compiler):
+```sh
+idf.py -B build-s3 -D SDKCONFIG=sdkconfig.s3 -D IDF_TARGET=esp32s3 build
+idf.py -B build-s3 -D SDKCONFIG=sdkconfig.s3 -p /dev/ttyACM0 flash monitor
+```
+
 ## Serial commands
 `w 20` WPM · `f 8` Farnsworth (overall playback speed, 0 = off) · `k 12` Farnsworth expected in your sending, set apart from `f` (`k =` links them again; linked by default) · `p 600` pitch · `m a|b|s` Iambic A / Iambic B / straight · `x` swap paddles · `j` toggle JSON · `t` buzzer test · `z` self-test (`z 0` stops) · `?` settings.
 End each with Enter. Settings are saved in NVS.

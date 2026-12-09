@@ -28,11 +28,14 @@ jobs:
 
   firmware:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: [esp32c6, esp32s3]  # C6 Super Mini, Waveshare S3 watch
     steps:
       - uses: actions/checkout@v5
       - name: Build with ESP-IDF
         uses: espressif/esp-idf-ci-action@v1
         with:
           esp_idf_version: v6.1.1
-          target: esp32c6
+          target: ${{ matrix.target }}
           path: firmware
