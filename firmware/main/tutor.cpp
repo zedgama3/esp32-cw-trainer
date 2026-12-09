@@ -13,10 +13,15 @@ const char Tutor::kKochOrder[] = "KMRSUAPTLOWI.NJEF0Y,VG5/Q9ZH38B?427C1D6X";
 namespace {
 const uint32_t kQuietDoneMs = 1000;   // after enough letters, this much silence ends the attempt
 const uint32_t kQuietWaitMs = 3000;   // ...or this much if fewer letters than the target
-const uint32_t kNudgeMs = 15000;      // no sending at all for this long -> print a hint
+const uint32_t kHintBaseMs = 3000;    // your turn, nothing sent: the rhythm is shown after this long...
+const uint32_t kHintStepMs = 1500;    // ...plus this much per point of how well you know the letter (0..kKnowMax)
+const uint32_t kSoundAfterHintMs = 3000;  // still nothing this long after the rhythm appeared: it is played
+const uint32_t kSoundAgainMs = 8000;  // ...and again this often
+const int kMaxSounds = 3;             // per attempt, then it waits quietly
+const int kKnowMax = 5;
 const uint32_t kPauseMs = 1200;       // between rounds
 const float kShortGap = 2.5f;         // dits; below this a letter gap is "short"
-const int kIntroCount = 3;            // times a new letter is played alone
+const int kIntroCount = 3;            // times a new letter comes up alone (played for you the first time only)
 
 void rhythmOf(char c, char* out, size_t n) {
   size_t used;
@@ -83,9 +88,21 @@ void Tutor::setGroup(int g) {
   group_ = g;
 }
 
+int Tutor::know(int i) const { return i >= 0 && i < kMaxLetters ? know_[i] : 0; }
+
+void Tutor::setKnow(int i, int v) {
+  if (i < 0 || i >= kMaxLetters) return;
+  know_[i] = (uint8_t)(v < 0 ? 0 : v > kKnowMax ? kKnowMax : v);
+}
+
+int Tutor::indexOf(char c) {
+  const char* p = strchr(kKochOrder, c);
+  return p && c ? (int)(p - kKochOrder) : -1;
+}
+
 void Tutor::start(uint32_t now) {
-  printf_("\n=== Echo tutor: level %d of %d. Listen, then send it back. "
-          "r = replay, n = skip, q = quit ===\n", level_, maxLevel());
+  printf_("\n=== Tutor: level %d of %d. Send the letters shown. "
+          "r = hear it, n = skip, q = quit ===\n", level_, maxLevel());
   if (level_ <= 6) {
     printf_("Letters so far:");
     for (int i = 0; i < level_; i++) {
@@ -95,7 +112,8 @@ void Tutor::start(uint32_t now) {
     }
     printf_("\n");
   }
-  introduce();
+  intro_left_ = 0;
+  if (know_[level_ - 1] == 0) introduce();  // a letter you haven't got right yet starts with its sound
   res_n_ = res_i_ = 0;
   nextTarget(now);
 }
@@ -112,13 +130,13 @@ void Tutor::introduce() {
   rhythmOf(c, r, sizeof(r));
   printf_("New letter: %c  %s\n", c, r);
   intro_left_ = kIntroCount;
-  new_letter_ = true;
+  intro_sound_ = true;
 }
 
 void Tutor::nextTarget(uint32_t now) {
-  (void)now;
   fails_ = 0;
-  retry_ = false;
+  next_ = Next::Target;
+  drill_ = false;
   char newest = kKochOrder[level_ - 1];
   if (intro_left_ > 0) {
     intro_left_--;
@@ -133,31 +151,62 @@ void Tutor::nextTarget(uint32_t now) {
     }
   }
   target_[n_] = 0;
-  playTarget();
+  first_try_ = true;
+  bool first_sight = intro_sound_;
+  intro_sound_ = false;
+  beginAttempt(now, first_sight, first_sight, first_sight ? "New letter" : "Send it");
 }
 
-void Tutor::playTarget() {
-  printf_("\nListen:");
-  for (int i = 0; i < n_; i++) printf_(" %c", target_[i]);
-  printf_("   (");
+void Tutor::printHint() {
+  printf_("\nHint: ");
   for (int i = 0; i < n_; i++) {
     char r[40];
     rhythmOf(target_[i], r, sizeof(r));
     printf_(i ? " | %s" : "%s", r);
   }
-  printf_(")\n");
-  st_ = St::Playing;
+  printf_("\nYour turn: ");
+}
+
+// Shows the letters and waits for you. The rhythm (hint) appears after a delay
+// that grows with how well you know the weakest letter; the sound comes later still.
+void Tutor::beginAttempt(uint32_t now, bool hint_now, bool sound_now, const char* note) {
+  int weakest = kKnowMax;
+  for (int i = 0; i < n_; i++) {
+    int k = know(indexOf(target_[i]));
+    if (k < weakest) weakest = k;
+  }
+  hint_delay_ = hint_now ? 0 : kHintBaseMs + kHintStepMs * (uint32_t)weakest;
+  hint_ = hint_now;
+  sounds_ = 0;
   sent_n_ = 0;
-  if (new_letter_) setNote("New letter");
-  else if (!retry_shown_) setNote("Listen");
-  new_letter_ = retry_shown_ = false;
+  listen_t_ = now;
+
+  printf_("\nSend:");
+  for (int i = 0; i < n_; i++) printf_(" %c", target_[i]);
+  printf_("\n");
+  setNote(note);
+  if (sound_now) {
+    playSound();
+    return;
+  }
+  st_ = St::Listening;
+  if (hint_) printHint();
+  else printf_("Your turn: ");
+}
+
+void Tutor::playSound() {
+  st_ = St::Playing;
+  sounds_++;
   rev_++;
   if (play_) play_(target_);
 }
 
 void Tutor::replay(uint32_t now) {
   (void)now;
-  if (st_ == St::Listening || st_ == St::Pause) playTarget();
+  if (st_ != St::Listening && st_ != St::Pause) return;
+  hint_ = true;
+  setNote("Listen");
+  playSound();
 }
 
 void Tutor::skip(uint32_t now) {
@@ -169,9 +218,9 @@ void Tutor::onPlayDone(uint32_t now) {
   st_ = St::Listening;
   sent_n_ = 0;
   listen_t_ = now;
-  nudged_ = false;
   setNote("Your turn");
-  printf_("Your turn: ");
+  if (hint_) printHint();
+  else printf_("Your turn: ");
 }
 
 void Tutor::onChar(const char* text, const char* pattern, float gap, uint32_t now) {
@@ -192,18 +241,48 @@ void Tutor::update(uint32_t now) {
     case St::Listening:
       if (sent_n_ >= n_ && now - last_t_ >= kQuietDoneMs) judge(now);
       else if (sent_n_ > 0 && now - last_t_ >= kQuietWaitMs) judge(now);
-      else if (sent_n_ == 0 && !nudged_ && now - listen_t_ >= kNudgeMs) {
-        nudged_ = true;
-        printf_("\n(Waiting for you to send. r = replay, n = skip, q = quit)\nYour turn: ");
+      else if (sent_n_ == 0) {
+        // Nothing sent yet: first the rhythm, later the sound. listen_t_ restarts after each sound.
+        uint32_t waited = now - listen_t_;
+        if (sounds_ == 0 && !hint_ && waited >= hint_delay_) {
+          hint_ = true;
+          rev_++;
+          printHint();
+        } else if (hint_ && sounds_ < kMaxSounds &&
+                   waited >= (sounds_ ? kSoundAgainMs : hint_delay_ + kSoundAfterHintMs)) {
+          setNote("Listen");
+          playSound();
+        }
       }
       break;
     case St::Pause:
       if ((int32_t)(now - pause_until_) >= 0) {
-        if (retry_) {
-          retry_ = false;
-          playTarget();
-        } else {
-          nextTarget(now);
+        // A miss never moves on: the same letters come back, easier each time.
+        Next next = next_;
+        next_ = Next::Target;
+        first_try_ = false;
+        switch (next) {
+          case Next::Retry:  // rhythm shown straight away; from the second miss it is played too
+            beginAttempt(now, true, fails_ >= 2, "Try again");
+            break;
+          case Next::Drill:  // a group missed three times: just the letter that went wrong, shown and played
+            snprintf(group_save_, sizeof(group_save_), "%s", target_);
+            target_[0] = drill_c_;
+            target_[1] = 0;
+            n_ = 1;
+            drill_ = true;
+            beginAttempt(now, true, true, "Just this one");
+            break;
+          case Next::Regroup:  // got the single letter: back to the group it came from
+            snprintf(target_, sizeof(target_), "%s", group_save_);
+            n_ = (int)strlen(target_);
+            drill_ = false;
+            fails_ = 1;
+            beginAttempt(now, true, false, "Now together");
+            break;
+          default:
+            nextTarget(now);
+            break;
         }
       }
       break;
@@ -276,16 +355,34 @@ void Tutor::judge(uint32_t now) {
     }
   }
 
+  // How well you know each letter: up when right with no help, down when wrong or it had to be played.
+  bool clean = ok && !hint_ && sounds_ == 0;
+  // On a miss with the right number of letters, only the letters that were wrong lose a point.
+  int first_wrong = 0;
+  bool wrong_at[kMaxGroup] = {false};
+  for (int i = 0; i < n_; i++) {
+    wrong_at[i] = !ok && (sent_n_ != n_ || sent_[i].text[0] != target_[i] || sent_[i].text[1] != 0);
+  }
+  for (int i = n_ - 1; i >= 0; i--) if (wrong_at[i]) first_wrong = i;
+  for (int i = 0; i < n_; i++) {
+    int k = indexOf(target_[i]);
+    if (k < 0 || strchr(target_, target_[i]) != target_ + i) continue;  // once per letter
+    bool bad = false;
+    for (int j = i; j < n_; j++) bad = bad || (target_[j] == target_[i] && wrong_at[j]);
+    int step = clean ? 1 : (bad || (ok && sounds_ > 0)) ? -1 : 0;
+    setKnow(k, know_[k] + step);
+  }
+
   uint32_t pause = kPauseMs;
   bool levelUp = false;
-  if (!is_intro_) {
-    res_[res_i_] = ok;
+  if (!is_intro_ && first_try_) {  // only first attempts without help count towards the next letter
+    res_[res_i_] = clean;
     res_i_ = (res_i_ + 1) % kWindow;
     if (res_n_ < kWindow) res_n_++;
     int good = 0;
     for (int i = 0; i < res_n_; i++) good += res_[i];
-    printf_("   Recent: %d/%d right\n", good, res_n_);
-    if (ok && res_n_ == kWindow && good >= 9 && level_ < maxLevel()) {
+    printf_("   Recent: %d/%d right without hints\n", good, res_n_);
+    if (clean && res_n_ == kWindow && good >= 9 && level_ < maxLevel()) {
       level_++;
       res_n_ = res_i_ = 0;
       printf_("\n*** Level up! %d letters. ***\n", level_);
@@ -296,20 +393,21 @@ void Tutor::judge(uint32_t now) {
   }
 
   if (ok) {
-    retry_ = false;
-  } else if (++fails_ < 2) {
-    printf_("   Try again.\n");
-    retry_ = true;
+    next_ = drill_ ? Next::Regroup : Next::Target;
   } else {
-    printf_("   Moving on.\n");
-    retry_ = false;
+    fails_++;
+    if (!drill_ && n_ > 1 && fails_ >= 3) {
+      next_ = Next::Drill;
+      drill_c_ = target_[first_wrong];
+    } else {
+      next_ = Next::Retry;
+    }
+    printf_("   Try again.\n");
   }
   last_ok_ = ok;
-  retry_shown_ = retry_;  // the replay keeps this round's note on screen
   if (levelUp) setNote("Level up!");
   else if (ok) setNote("Correct");
-  else if (why) setNote(why);
-  else setNote(retry_ ? "Try again" : "Moving on");
+  else setNote(why ? why : "Try again");
   st_ = St::Pause;
   pause_until_ = now + pause;
 }

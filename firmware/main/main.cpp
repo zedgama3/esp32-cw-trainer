@@ -447,6 +447,10 @@ void loadSettings() {
   if (nvs_get_u8(g_nvs, "hint", &u8) == ESP_OK && (u8 == 'B' || u8 == 'W' || u8 == 'O')) g_cfg.hint = (char)u8;
   if (nvs_get_u8(g_nvs, "tlevel", &u8) == ESP_OK) g_tutor.setLevel(u8);
   if (nvs_get_u8(g_nvs, "tgroup", &u8) == ESP_OK) g_tutor.setGroup(u8);
+  uint8_t know[Tutor::kMaxLetters];
+  size_t len = sizeof(know);
+  if (nvs_get_blob(g_nvs, "tknow", know, &len) == ESP_OK)
+    for (size_t i = 0; i < len; i++) g_tutor.setKnow((int)i, know[i]);
 }
 
 void saveSettings() {
@@ -461,6 +465,9 @@ void saveSettings() {
   nvs_set_u8(g_nvs, "hint", (uint8_t)g_cfg.hint);
   nvs_set_u8(g_nvs, "tlevel", (uint8_t)g_tutor.level());
   nvs_set_u8(g_nvs, "tgroup", (uint8_t)g_tutor.group());
+  uint8_t know[Tutor::kMaxLetters];
+  for (int i = 0; i < Tutor::kMaxLetters; i++) know[i] = (uint8_t)g_tutor.know(i);
+  nvs_set_blob(g_nvs, "tknow", know, sizeof(know));  // how well each letter is known (hint delays)
   nvs_commit(g_nvs);
 }
 
@@ -748,6 +755,7 @@ void uiSync() {
   UiTutor u = {};
   u.phase = (uint8_t)g_tutor.phase();
   u.ok = g_tutor.lastOk();
+  u.hint = g_tutor.hintShown();
   if (g_tutor.active()) {
     snprintf(u.target, sizeof(u.target), "%s", g_tutor.target());
     size_t n = 0;

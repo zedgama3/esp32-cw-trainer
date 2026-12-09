@@ -29,10 +29,13 @@ These are the rules Claude Code follows in this repo. They apply to human contri
 - **Waveshare ESP32-S3-Touch-LCD-1.69 V2** (ESP32-S3R8: dual core, 16 MB flash, 8 MB PSRAM, native USB 303a:1001 like the C6). On board: 240×280 ST7789V2 LCD, CST816T touch, QMI8658C motion sensor, PCF85063 clock, passive buzzer, Li-ion charger. Schematics, datasheets and the factory firmware dump are in Google Drive under `Hobbies/Electronics/ESP32-S3-Touch-LCD-1.69 (Waveshare watch)` and in `~/git/esp32-watch/docs/`.
 - One codebase, one build per chip: `config.h` picks the pins from the target; per-chip settings are in `firmware/sdkconfig.defaults.<target>`. Build the watch with `idf.py -B build-s3 -D SDKCONFIG=sdkconfig.s3 -D IDF_TARGET=esp32s3 build`. Keep the C6 build working.
 - Watch pins: dit 2 (pad TP8), dah 3 (TP9), buzzer 42, SYS_EN 41 (held HIGH to stay on when on battery), SYS_OUT 40 (PWR button), LCD DC/CS/SCL/SDA/RST/BL 4/5/6/7/8/15, I2C SCL/SDA 10/11, touch RST/INT 13/14, battery ADC 1. Spare pads: GPIO17, 18. **The buzzer pin must idle LOW** or the board heats up.
-- No pin header, only solder pads. Paddle not soldered yet; the self-test (`z`) passes 20/20 on GPIO2/3 without it. Screen: `ui.*` (LVGL 9 through `esp_lvgl_port`, S3 build only; other boards get empty functions). Home is four tiles (Tutor, Decode, Settings, Test); the Tutor page shows the target letters large with the rhythm under them (bars, words or off: `h b|w|o`). The tutor stays plain C++ and exposes the round through read-only accessors (`phase()`, `target()`, `note()`, `rev()`); the serial text is unchanged.
+- No pin header, only solder pads. Paddle not soldered yet; the self-test (`z`) passes 20/20 on GPIO2/3 without it. Screen: `ui.*` (LVGL 9 through `esp_lvgl_port`, S3 build only; other boards get empty functions). Home is four tiles (Tutor, Decode, Settings, Test); the Tutor page shows the target letters large; the rhythm under them (bars, words or never: `h b|w|o`) appears when the tutor says so. The tutor stays plain C++ and exposes the round through read-only accessors (`phase()`, `target()`, `note()`, `rev()`); the serial text is unchanged.
 - Screen rule: the UI never changes settings itself. A touch queues the same command line the serial console takes (`w 20`, `e`, `r`) and the console task runs it; `uiPrint` mirrors tutor and decoded text to the screen. The LVGL task is low priority on core 1 so it can't delay the keyer.
 - Every reset drops the board from WSL; keep `usbipd.exe attach --wsl --busid <id> --auto-attach` running in Windows.
 - Rule 6 (no on-device LLM) is about the C6; the watch has PSRAM, so it could be revisited there. Ask first.
+
+## Firmware tutor (changed 2026-12-09)
+The firmware tutor is no longer an echo tutor. It shows the letters and you send them; help fades as you learn. A new letter is played once, the first time it comes up. After that the rhythm hint appears only if you send nothing for a while (3 s + 1.5 s per point of `know`, 0–5, of the weakest letter), and the sound comes 3 s after the hint, never before it. A miss never moves on to a different target: the same letters come back with the hint shown, then also played, and a group missed three times drops to the one wrong letter before returning to the group (the goal is that the learner gets it right; struggling means make it easier). Only first attempts with no help count towards the next letter (9 of the last 10). `know` is saved in NVS (`tknow`). The web page's tutor is separate and unchanged.
 
 ## Toolchain
 - **ESP-IDF** (5.3 or newer), C++. ESP-IDF was chosen over Arduino: **don't use Arduino.** Use the IDF drivers directly: `driver/ledc.h`, `driver/gpio.h`, NVS, `driver/usb_serial_jtag.h`, and NimBLE for BLE.
@@ -49,7 +52,7 @@ These are the rules Claude Code follows in this repo. They apply to human contri
 6. On-device LLM is **out of scope for the C6** (no PSRAM). Templates and the agent are fine.
 
 ## Build order
-1. Keyer + sidetone + decoder → text on the serial monitor (done; plus an echo tutor in Koch order; the page focuses on letter spacing, the most common beginner problem)
+1. Keyer + sidetone + decoder → text on the serial monitor (done; plus a tutor in Koch order; the page focuses on letter spacing, the most common beginner problem)
 2. BLE text link to a minimal phone client (Web Bluetooth page in Chrome on Android) ← **current step** (started 2026-12-01: NimBLE NUS link carrying the same console lines as USB; `out.*` sends console output to USB + BLE, `ble.*` is the NimBLE side; the page's Bluetooth button. Still to do: test on the phone; the page is hosted at k0jin.com under Projects)
 3. Agent + templates (the scripted QSO partner)
 4. LLM wording on the phone or in the cloud
@@ -58,7 +61,7 @@ These are the rules Claude Code follows in this repo. They apply to human contri
 ## Layout and commands
 - ESP-IDF project: `firmware/` (`main/` holds the code; `sdkconfig.defaults` sets the target, 1 ms ticks and the USB console). Build and flash steps are in `README.md`.
 - Tasks: the `keyer` task (every 1 ms, high priority) must never block. It sends decoder output to the `console` task through a queue. Settings and text to play flow the other way through length-1 queues. During playback a new paddle press stops the playback (break-in) and is keyed normally; a side already held when playback started counts only after it's let go. The tutor lives in the console task.
-- Keep `keyer.*`, `decoder.*`, `morse.*` (shared table), `player.*` (text → Morse, Farnsworth), `tutor.*` (echo tutor), `selftest.*` (scripted paddle cases) and `debounce.h` free of ESP-IDF calls. Run `./test/run.sh` (desktop g++ tests) after changing them.
+- Keep `keyer.*`, `decoder.*`, `morse.*` (shared table), `player.*` (text → Morse, Farnsworth), `tutor.*` (tutor), `selftest.*` (scripted paddle cases) and `debounce.h` free of ESP-IDF calls. Run `./test/run.sh` (desktop g++ tests) after changing them.
 - The board is plugged into the C6's **native USB** (303a:1001, `/dev/ttyACM0` in WSL via usbipd), so the console is USB-Serial/JTAG.
 - Phase 2 testing: the desktop (Chrome on Windows) stands in for the Android phone. The same page should later work on Android.
 - **Web page**: see `web/CLAUDE.md` (transports, settings, Practice tab, keying analysis). Console output in the firmware goes through `outf`/`outc`/`outs`/`outFlush` (never printf) so it reaches both USB and BLE.

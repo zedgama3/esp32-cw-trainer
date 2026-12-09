@@ -361,8 +361,12 @@ static void tutorSend(Tutor& tu, const std::string& text, float gap, uint32_t& n
   }
 }
 
-static void runRound(Tutor& tu, uint32_t& now) {  // play finished -> wait for judge -> pause
-  tu.onPlayDone(now);
+// Answers the current target correctly, straight away (no hints), and moves to the next one.
+static void answerClean(Tutor& tu, uint32_t& now, float gap = 3.2f) {
+  std::string t = tu.target();
+  tutorSend(tu, t, gap, now);
+  now += 1100; tu.update(now);      // judge
+  now += 2500; tu.update(now);      // next target
 }
 
 static void testTutor() {
@@ -373,24 +377,59 @@ static void testTutor() {
   tu.setGroup(2);
   uint32_t now = 0;
   g_tout.clear();
+  g_played.clear();
   tu.start(now);
   CHECK(g_tout.find("New letter: M  dah-dah") != std::string::npos, "intro M");
-  CHECK(g_played == "M", "first target is the new letter alone (got %s)", g_played.c_str());
 
-  // Three intro singles, answered correctly.
-  for (int i = 0; i < 3; i++) {
-    CHECK(g_played == "M", "intro %d", i);
-    runRound(tu, now);
-    tutorSend(tu, "M", 3, now);
-    now += 1100; tu.update(now);      // judge
-    now += 1300; tu.update(now);      // next target
+  // First sight of a letter: played straight away, with its rhythm shown.
+  CHECK(g_played == "M", "a new letter is played the first time (got %s)", g_played.c_str());
+  CHECK(tu.hintShown(), "and its rhythm is shown");
+  CHECK(tu.phase() == Tutor::Phase::Playing, "playing");
+  tu.onPlayDone(now);
+  tutorSend(tu, "M", 3, now);
+  now += 1100; tu.update(now);
+  CHECK(tu.lastOk(), "intro answered");
+  CHECK(tu.know(1) == 0, "right after hearing it doesn't count as knowing it (know %d)", tu.know(1));
+  now += 1300; tu.update(now);
+
+  // Second time: shown only. Nothing sent -> rhythm after 3 s, sound 3 s after that, never the other way round.
+  g_played.clear();
+  CHECK(std::string(tu.target()) == "M", "the new letter comes up alone again");
+  CHECK(tu.phase() == Tutor::Phase::Listening && g_played.empty(), "not played the second time");
+  CHECK(!tu.hintShown(), "no rhythm at first");
+  now += 2900; tu.update(now);
+  CHECK(!tu.hintShown() && g_played.empty(), "still nothing at 2.9 s");
+  now += 200; tu.update(now);
+  CHECK(tu.hintShown() && g_played.empty(), "rhythm at 3 s, before any sound");
+  CHECK(g_tout.find("Hint: dah-dah") != std::string::npos, "hint text on serial");
+  now += 2800; tu.update(now);
+  CHECK(g_played.empty(), "no sound yet 2.9 s after the rhythm");
+  now += 200; tu.update(now);
+  CHECK(g_played == "M", "sound 3 s after the rhythm");
+  tu.onPlayDone(now);
+  // Left alone, it plays twice more (8 s apart) and then waits quietly.
+  int plays = 1;
+  for (int i = 0; i < 60; i++) {
+    g_played.clear();
+    now += 1000; tu.update(now);
+    if (!g_played.empty()) { plays++; tu.onPlayDone(now); }
   }
-  CHECK(g_played.size() == 2, "then pairs (got %s)", g_played.c_str());
+  CHECK(plays == 3, "played 3 times in all, then quiet (got %d)", plays);
+  tutorSend(tu, "M", 3, now);
+  now += 1100; tu.update(now);
+  CHECK(tu.lastOk() && tu.know(1) == 0, "right after the sound: not counted as known");
+  now += 1300; tu.update(now);
+
+  // Third time alone, answered straight away: that counts.
+  g_played.clear();
+  answerClean(tu, now);
+  CHECK(tu.know(1) == 1, "right with no help raises know (got %d)", tu.know(1));
+  CHECK(strlen(tu.target()) == 2, "then pairs (got %s)", tu.target());
+  CHECK(g_played.empty(), "pairs are not played");
 
   // Run-together: send the right elements as one letter.
-  std::string target = g_played;
+  std::string target = tu.target();
   g_tout.clear();
-  runRound(tu, now);
   std::string merged = std::string(pat(target[0])) + pat(target[1]);
   const char* mt = morseToText(merged.c_str());
   tu.onChar(mt ? mt : "*", merged.c_str(), -1, now);
@@ -399,11 +438,11 @@ static void testTutor() {
   CHECK(g_tout.find("ran together") != std::string::npos, "says letters ran together");
   CHECK(g_tout.find("Try again") != std::string::npos, "retry");
   now += 1300; tu.update(now);
-  CHECK(g_played == target, "same target replayed");
+  CHECK(std::string(tu.target()) == target, "same target again");
+  CHECK(tu.hintShown() && g_played.empty(), "the retry shows the rhythm straight away, without playing it");
 
   // Short gap: correct but warned.
   g_tout.clear();
-  runRound(tu, now);
   tutorSend(tu, target, 2.0f, now);
   now += 1100; tu.update(now);
   printf("  short-gap feedback: %s", g_tout.substr(g_tout.find("OK")).c_str());
@@ -411,25 +450,98 @@ static void testTutor() {
         "correct with short-gap note");
   now += 1300; tu.update(now);
 
-  // Ten more right -> level up to 3 (R).
-  for (int i = 0; i < 10 && tu.level() == 2; i++) {
-    std::string t = g_played;
-    runRound(tu, now);
-    tutorSend(tu, t, 3.2f, now);
-    now += 1100; tu.update(now);
-    now += 2500; tu.update(now);
-  }
+  // The better you know the letters, the later the rhythm appears.
+  for (int i = 0; i < 4; i++) answerClean(tu, now);
+  int weakest = tu.know(0) < tu.know(1) ? tu.know(0) : tu.know(1);
+  CHECK(weakest >= 2, "know rises with clean answers (K %d, M %d)", tu.know(0), tu.know(1));
+  uint32_t t0 = now;
+  now = t0 + 3000 + 1500 * (uint32_t)weakest - 200; tu.update(now);
+  CHECK(!tu.hintShown(), "no rhythm before 3 s + 1.5 s per point");
+  now = t0 + 3000 + 1500 * 5 + 100; tu.update(now);
+  CHECK(tu.hintShown() && g_played.empty(), "rhythm by the longest delay, still no sound");
+  // A hinted answer is right but doesn't count towards the next letter.
+  g_tout.clear();
+  answerClean(tu, now);
+  CHECK(g_tout.find("Correct") != std::string::npos, "hinted answer is still correct");
+
+  // Ten right with no help -> level up to 3 (R), which is played because it's new.
+  g_tout.clear();
+  g_played.clear();
+  for (int i = 0; i < 12 && tu.level() == 2; i++) answerClean(tu, now);
   CHECK(tu.level() == 3, "level up (level %d)", tu.level());
+  CHECK(g_tout.find("without hints") != std::string::npos, "score counts unhinted answers");
   CHECK(g_tout.find("New letter: R  di-dah-dit") != std::string::npos, "intro R");
-  CHECK(g_played == "R", "R played alone");
+  CHECK(g_played == "R", "R played because it's new");
 
   // Wrong letter feedback.
   g_tout.clear();
-  runRound(tu, now);
+  tu.onPlayDone(now);
   tutorSend(tu, "K", 3, now);
   now += 1100; tu.update(now);
   printf("  wrong-letter feedback: %s", g_tout.substr(g_tout.find("X")).c_str());
   CHECK(g_tout.find("wanted R (di-dah-dit), sent K (dah-di-dah)") != std::string::npos, "wrong letter detail");
+
+  // A restart doesn't replay a letter you already know; it does for one you don't.
+  Tutor t2;
+  t2.begin(tPrint, tPlay, 7);
+  t2.setLevel(3);
+  t2.setKnow(2, 2);
+  g_played.clear();
+  t2.start(0);
+  CHECK(g_played.empty(), "known newest letter: nothing played at start");
+  t2.setKnow(2, 0);
+  t2.start(0);
+  CHECK(g_played == "R", "unknown newest letter: played at start");
+
+  // A miss never moves on: the same letters come back, easier each time.
+  Tutor t3;
+  t3.begin(tPrint, tPlay, 99);
+  t3.setLevel(3);
+  t3.setGroup(2);
+  for (int i = 0; i < 3; i++) t3.setKnow(i, 3);
+  now = 0;
+  t3.start(now);
+  // Find a pair of two different letters, so "wrong" is easy to send.
+  while (t3.target()[0] == t3.target()[1]) t3.skip(now);
+  std::string pair = t3.target();
+  std::string wrong = pair;
+  wrong[1] = pair[1] == 'K' ? 'M' : 'K';   // second letter wrong
+  auto miss = [&]() {
+    if (t3.phase() == Tutor::Phase::Playing) t3.onPlayDone(now);
+    tutorSend(t3, wrong, 3, now);
+    now += 1100; t3.update(now);
+    CHECK(!t3.lastOk(), "miss");
+    g_played.clear();
+    now += 1300; t3.update(now);
+  };
+  g_tout.clear();
+  miss();
+  CHECK(std::string(t3.target()) == pair && t3.hintShown() && g_played.empty(), "1st miss: same pair, rhythm shown, not played");
+  miss();
+  CHECK(std::string(t3.target()) == pair && g_played == pair, "2nd miss: same pair, played too");
+  miss();
+  CHECK(std::string(t3.target()) == std::string(1, pair[1]) && g_played == std::string(1, pair[1]),
+        "3rd miss: just the letter that was wrong, played (got %s)", t3.target());
+  CHECK(g_tout.find("Moving on") == std::string::npos, "never moves on after a miss");
+  // Still wrong on the single letter: it stays.
+  t3.onPlayDone(now);
+  tutorSend(t3, std::string(1, wrong[1]), 3, now);
+  now += 1100; t3.update(now);
+  now += 1300; t3.update(now);
+  CHECK(std::string(t3.target()) == std::string(1, pair[1]), "single letter stays until it's right");
+  // Right: back to the pair, with the rhythm shown.
+  if (t3.phase() == Tutor::Phase::Playing) t3.onPlayDone(now);
+  g_played.clear();
+  tutorSend(t3, std::string(1, pair[1]), 3, now);
+  now += 1100; t3.update(now);
+  now += 1300; t3.update(now);
+  CHECK(std::string(t3.target()) == pair && t3.hintShown() && g_played.empty(), "then back to the pair (got %s)", t3.target());
+  CHECK(t3.know(Tutor::kKochOrder[0] == pair[0] ? 0 : (int)(strchr(Tutor::kKochOrder, pair[0]) - Tutor::kKochOrder)) == 3,
+        "the letter you got right each time keeps its score");
+  // Right: a new target at last.
+  tutorSend(t3, pair, 3, now);
+  now += 1100; t3.update(now);
+  CHECK(t3.lastOk(), "pair right");
 }
 
 // ---------- self-test scripts ----------

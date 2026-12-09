@@ -202,7 +202,9 @@ void tutorDraw() {
 
       size_t used;
       const char* pat = morseFromText(s, &used);
-      if (!pat || g_st.hint == 'O') continue;
+      // The tutor decides when the rhythm appears; after a miss it's shown with the result too.
+      bool showHint = t.hint || (t.phase == 3 && !t.ok);
+      if (!pat || !showHint || g_st.hint == 'O') continue;
       if (g_st.hint == 'W') {
         char r[40];
         morseRhythm(pat, r, sizeof(r));

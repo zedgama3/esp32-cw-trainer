@@ -2,7 +2,7 @@
 
 A small Morse code (CW) trainer built on an ESP32-C6. Plug in an iambic paddle: the board runs the keyer,
 sidetone and decoder itself, so timing stays exact, and a web page in Chrome (PC or Android) shows your
-sending drawn to scale, scores your letter spacing and keying, and runs an echo tutor in Koch order.
+sending drawn to scale, scores your letter spacing and keying, and runs a tutor in Koch order.
 The longer-term goal is a QSO partner on the phone that talks back in Morse.
 
 **Try it:** [k0jin.com/projects/cw-trainer/app](https://k0jin.com/projects/cw-trainer/app/) (Chrome on Android or a PC; you need the board).
@@ -10,7 +10,7 @@ Project page: [k0jin.com/projects/cw-trainer](https://k0jin.com/projects/cw-trai
 
 ![Practice tab: live timing strip with your dits, dahs and gaps, decoded text and session stats](docs/screenshot.png)
 
-**Status:** keyer, sidetone, decoder, echo tutor and the training page work over USB and Bluetooth LE.
+**Status:** keyer, sidetone, decoder, tutor and the training page work over USB and Bluetooth LE.
 Next: the scripted QSO partner. See [`docs/DESIGN.md`](docs/DESIGN.md) for the plan; [`CLAUDE.md`](CLAUDE.md)
 holds the project rules used when developing with Claude Code.
 
@@ -77,9 +77,13 @@ idf.py -B build-s3 -D SDKCONFIG=sdkconfig.s3 -p /dev/ttyACM0 flash monitor
 `w 20` WPM · `f 8` Farnsworth (overall playback speed, 0 = off) · `k 12` Farnsworth expected in your sending, set apart from `f` (`k =` links them again; linked by default) · `p 600` pitch · `m a|b|s` Iambic A / Iambic B / straight · `x` swap paddles · `j` toggle JSON · `t` buzzer test · `z` self-test (`z 0` stops) · `?` settings.
 End each with Enter. Settings are saved in NVS.
 
-## Echo tutor
-`e` starts it, `q` quits, `r` replays the target, `n` skips. `l <n>` sets the level (letters known, Koch order `KMRSUAPTLOWI.NJEF0Y,VG5/Q9ZH38B?427C1D6X`), `g <1-5>` the group size.
-The tutor plays a target on the buzzer (characters at `w`, gaps stretched to `f`), then you send it back. It scores the letters and the gaps between them: about 3 dits between letters is right, and under 2.5 dits it warns you. When you get 9 of the last 10 groups right, it adds the next letter. Your level is saved.
+## Tutor (serial and the watch screen)
+`e` starts it, `q` quits, `r` plays the target, `n` skips. `l <n>` sets the level (letters known, Koch order `KMRSUAPTLOWI.NJEF0Y,VG5/Q9ZH38B?427C1D6X`), `g <1-5>` the group size.
+The tutor shows a target (letters) and you send it. It scores the letters and the gaps between them: about 3 dits between letters is right, and under 2.5 dits it warns you.
+
+Help fades as you learn. A new letter is played on the buzzer the first time it comes up (characters at `w`, gaps stretched to `f`). After that, if you send nothing, the rhythm hint appears after a delay and the sound a few seconds later; the delay gets longer the better you know the letter. A miss never moves on to something else: the same letters come back with the hint shown, then also played, and a group missed three times drops to the one letter that went wrong before returning to the group. When 9 of your last 10 first attempts are right with no help, it adds the next letter. Your level and how well you know each letter are saved. On the watch, `h b|w|o` draws the hint as bars, as words, or never.
+
+(The tutor in the web page is separate: it is still an echo tutor.)
 
 After each word the monitor prints the BLE-format line, e.g.
 `{"text":"CQ","wpm":20.0,"conf":[1.00,0.17],"ratio":3.00}`

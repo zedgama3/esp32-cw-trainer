@@ -20,14 +20,15 @@ struct UiState {
   uint16_t pitch;
   char mode;        // 'A', 'B', 'S'
   bool swap;
-  char hint;        // rhythm under the tutor's letters: 'B' bars, 'W' words, 'O' off
+  char hint;        // how the tutor's rhythm hint is drawn: 'B' bars, 'W' words, 'O' never
   uint8_t level;
   uint8_t group;
 };
 
 struct UiTutor {
-  uint8_t phase;    // 0 off, 1 playing, 2 your turn, 3 result
+  uint8_t phase;    // 0 off, 1 playing it for you, 2 your turn, 3 result
   bool ok;          // result: right
+  bool hint;        // show the rhythm under the letters (the tutor decides when)
   char target[8];   // letters to send back
   char sent[40];    // what you sent, space separated
   char note[40];    // "Listen", "Your turn", "Try again", ...
