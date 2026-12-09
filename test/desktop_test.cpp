@@ -542,6 +542,47 @@ static void testTutor() {
   tutorSend(t3, pair, 3, now);
   now += 1100; t3.update(now);
   CHECK(t3.lastOk(), "pair right");
+
+  // Your own pace: nothing on a timer; help only when asked for.
+  Tutor t4;
+  t4.begin(tPrint, tPlay, 5);
+  t4.setLevel(3);
+  t4.setGroup(2);
+  for (int i = 0; i < 3; i++) t4.setKnow(i, 1);
+  t4.setOwnPace(true);
+  now = 0;
+  g_played.clear();
+  t4.start(now);
+  for (int i = 0; i < 600; i++) { now += 1000; t4.update(now); }
+  CHECK(!t4.hintShown() && g_played.empty(), "own pace: ten minutes idle, no hint and no sound");
+  // Half an answer waits for you instead of being marked wrong.
+  std::string tgt = t4.target();
+  tutorSend(t4, tgt.substr(0, 1), 3, now);
+  for (int i = 0; i < 120; i++) { now += 1000; t4.update(now); }
+  CHECK(t4.phase() == Tutor::Phase::Listening && t4.sentCount() == 1, "own pace: a half-sent answer waits");
+  // Asking for help clears what was sent and shows the rhythm; asking again plays it.
+  t4.help(now);
+  CHECK(t4.sentCount() == 0 && t4.hintShown() && g_played.empty(), "help: cleared, rhythm shown, not played");
+  t4.help(now);
+  CHECK(g_played == tgt, "help again: played");
+  t4.onPlayDone(now);
+  tutorSend(t4, tgt, 3, now);
+  now += 1100; t4.update(now);
+  CHECK(t4.lastOk(), "right after help");
+  now += 1300; t4.update(now);
+  // Letters run together are still judged (all the dits and dahs are in), not left waiting.
+  tgt = t4.target();
+  std::string all = std::string(pat(tgt[0])) + pat(tgt[1]);
+  t4.onChar("*", all.c_str(), -1, now);
+  now += 1100; t4.update(now);
+  CHECK(t4.phase() == Tutor::Phase::Result && !t4.lastOk(), "own pace: run-together letters are judged");
+  // Timed mode judges a half-sent answer after 3 s, as before.
+  t4.setOwnPace(false);
+  now += 1300; t4.update(now);
+  if (t4.phase() == Tutor::Phase::Playing) t4.onPlayDone(now);
+  tutorSend(t4, std::string(1, t4.target()[0]), 3, now);
+  now += 3100; t4.update(now);
+  CHECK(t4.phase() == Tutor::Phase::Result, "timed: a half-sent answer is judged after 3 s");
 }
 
 // ---------- self-test scripts ----------

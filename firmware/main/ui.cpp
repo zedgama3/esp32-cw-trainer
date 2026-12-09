@@ -44,6 +44,7 @@ lv_obj_t* g_tuStatus;
 lv_obj_t* g_tuRow;    // one column per target letter: the letter, its rhythm under it
 lv_obj_t* g_tuSent;
 lv_obj_t* g_tuNote;
+lv_obj_t* g_paceLbl;  // Mode button: timed hints or your own pace
 
 // Decode page
 const size_t kDecMax = 240;
@@ -142,6 +143,7 @@ lv_color_t grey() { return lv_palette_lighten(LV_PALETTE_GREY, 1); }
 void bars(lv_obj_t* parent, const char* pat, int unit) {
   lv_obj_t* r = lv_obj_create(parent);
   lv_obj_remove_style_all(r);
+  lv_obj_remove_flag(r, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_set_size(r, LV_SIZE_CONTENT, 8);
   lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
   lv_obj_set_style_pad_column(r, unit, 0);
@@ -149,6 +151,7 @@ void bars(lv_obj_t* parent, const char* pat, int unit) {
   for (; *pat; pat++) {
     lv_obj_t* b = lv_obj_create(r);
     lv_obj_remove_style_all(b);
+    lv_obj_remove_flag(b, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_size(b, unit * (*pat == '-' ? 3 : 1), 8);
     lv_obj_set_style_bg_color(b, grey(), 0);
     lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
@@ -188,6 +191,7 @@ void tutorDraw() {
     for (int i = 0; i < n; i++) {
       lv_obj_t* col = lv_obj_create(g_tuRow);
       lv_obj_remove_style_all(col);
+      lv_obj_remove_flag(col, LV_OBJ_FLAG_CLICKABLE);
       lv_obj_set_size(col, colW, LV_SIZE_CONTENT);
       lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
       lv_obj_set_flex_align(col, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -254,7 +258,9 @@ void onGesture(lv_event_t*) {
   show(PageHome);
 }
 
-void onReplay(lv_event_t*) { send("r"); }
+// A tap anywhere on the tutor page that isn't a button: clear what's been sent and show the hint (again: play it).
+void onTutorTap(lv_event_t*) { send("r"); }
+void onPace(lv_event_t*) { send(g_st.pace ? "a 0" : "a 1"); }
 void onSkip(lv_event_t*) { send("n"); }
 void onMode(lv_event_t*) { send(g_st.mode == 'A' ? "m b" : g_st.mode == 'B' ? "m s" : "m a"); }
 void onSwap(lv_event_t*) { send("x"); }
@@ -305,6 +311,7 @@ lv_obj_t* box(lv_obj_t* parent) {  // plain container, no border or padding
   lv_obj_t* o = lv_obj_create(parent);
   lv_obj_remove_style_all(o);
   lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);  // taps fall through to the page
   return o;
 }
 
@@ -403,6 +410,8 @@ void build(const char* version) {
 
   // ---- tutor: the letters to send, as large as they fit ----
   p = page(scr, PageTutor);
+  lv_obj_add_flag(p, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(p, onTutorTap, LV_EVENT_CLICKED, nullptr);
   g_tuStatus = lv_label_create(p);
   lv_obj_set_style_text_color(g_tuStatus, grey(), 0);
   g_tuRow = box(p);
@@ -420,7 +429,7 @@ void build(const char* version) {
   lv_obj_set_size(bar, LV_PCT(100), 50);
   lv_obj_set_flex_flow(bar, LV_FLEX_FLOW_ROW);
   lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_size(button(bar, LV_SYMBOL_REFRESH " Again", onReplay), 106, 48);
+  lv_obj_set_size(button(bar, "", onPace, nullptr, &g_paceLbl), 106, 48);
   lv_obj_set_size(button(bar, "Skip " LV_SYMBOL_NEXT, onSkip), 106, 48);
 
   // ---- decode: what you key, in large type ----
@@ -463,6 +472,7 @@ void settingsDraw() {
   lv_label_set_text_fmt(g_rowVal[RowPitch], "%u", (unsigned)g_st.pitch);
   lv_label_set_text_fmt(g_rowVal[RowLevel], "%u", (unsigned)g_st.level);
   lv_label_set_text_fmt(g_rowVal[RowGroup], "%u", (unsigned)g_st.group);
+  lv_label_set_text(g_paceLbl, g_st.pace ? "My pace" : "Timed");
   lv_label_set_text_fmt(g_hintLbl, "Hints: %s", g_st.hint == 'W' ? "words" : g_st.hint == 'O' ? "off" : "bars");
   lv_label_set_text_fmt(g_modeLbl, "Key: %s", g_st.mode == 'A' ? "Iambic A" : g_st.mode == 'S' ? "Straight" : "Iambic B");
   lv_label_set_text_fmt(g_swapLbl, "Paddles: %s", g_st.swap ? "swapped" : "normal");

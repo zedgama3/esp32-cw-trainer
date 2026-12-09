@@ -74,6 +74,7 @@ struct Settings {
   bool json;
   uint8_t fsend;   // Farnsworth overall WPM expected in your sending (used when !flink)
   bool flink;      // sending uses the same Farnsworth as playback
+  bool pace;       // tutor at your own pace: no timed hints
   char hint;       // screen only: rhythm under the tutor's letters, 'B' bars, 'W' words, 'O' off
 };
 
@@ -432,7 +433,7 @@ void loadSettings() {
   ESP_ERROR_CHECK(err);
   ESP_ERROR_CHECK(nvs_open("cw", NVS_READWRITE, &g_nvs));
 
-  g_cfg = {DEFAULT_WPM, DEFAULT_FARNSWORTH, DEFAULT_PITCH_HZ, DEFAULT_MODE, false, true, DEFAULT_FARNSWORTH, true, 'B'};
+  g_cfg = {DEFAULT_WPM, DEFAULT_FARNSWORTH, DEFAULT_PITCH_HZ, DEFAULT_MODE, false, true, DEFAULT_FARNSWORTH, true, false, 'B'};
   uint8_t u8;
   uint16_t u16;
   int8_t i8;
@@ -444,6 +445,8 @@ void loadSettings() {
   if (nvs_get_u8(g_nvs, "json", &u8) == ESP_OK) g_cfg.json = u8;
   if (nvs_get_u8(g_nvs, "fsendw", &u8) == ESP_OK && u8 <= MAX_WPM) g_cfg.fsend = u8;
   if (nvs_get_u8(g_nvs, "flink", &u8) == ESP_OK) g_cfg.flink = u8;
+  if (nvs_get_u8(g_nvs, "pace", &u8) == ESP_OK) g_cfg.pace = u8;
+  g_tutor.setOwnPace(g_cfg.pace);
   if (nvs_get_u8(g_nvs, "hint", &u8) == ESP_OK && (u8 == 'B' || u8 == 'W' || u8 == 'O')) g_cfg.hint = (char)u8;
   if (nvs_get_u8(g_nvs, "tlevel", &u8) == ESP_OK) g_tutor.setLevel(u8);
   if (nvs_get_u8(g_nvs, "tgroup", &u8) == ESP_OK) g_tutor.setGroup(u8);
@@ -463,6 +466,7 @@ void saveSettings() {
   nvs_set_u8(g_nvs, "fsendw", g_cfg.fsend);
   nvs_set_u8(g_nvs, "flink", g_cfg.flink);
   nvs_set_u8(g_nvs, "hint", (uint8_t)g_cfg.hint);
+  nvs_set_u8(g_nvs, "pace", g_cfg.pace);
   nvs_set_u8(g_nvs, "tlevel", (uint8_t)g_tutor.level());
   nvs_set_u8(g_nvs, "tgroup", (uint8_t)g_tutor.group());
   uint8_t know[Tutor::kMaxLetters];
@@ -692,8 +696,13 @@ void handleCommand(const char* line) {
       saveSettings();
       return;
     case 'r':
-      g_tutor.replay(now);
+      g_tutor.help(now);
       return;
+    case 'a':
+      if (v != 0 && v != 1) { report("a 1 = tutor at your own pace (no timed hints), a 0 = timed hints"); return; }
+      g_cfg.pace = v == 1;
+      g_tutor.setOwnPace(g_cfg.pace);
+      break;
     case 'n':
       g_tutor.skip(now);
       return;
@@ -710,7 +719,7 @@ void handleCommand(const char* line) {
     default:
       if (g_web) { report("unknown command"); return; }
       outf("\nCommands: w <wpm>, f <wpm> (Farnsworth), k <wpm>|= (sending Farnsworth, = links to f), p <hz>, m a|b|s, x (swap), j (JSON), h b|w|o (screen hints), t (buzzer test), z (self-test),\n"
-             "          e (tutor), r (replay), n (skip), q (quit tutor), l <level>, g <group>,\n"
+             "          e (tutor), r (hint, again = hear it), n (skip), q (quit tutor), a 1|0 (own pace), l <level>, g <group>,\n"
              "          s <text> (play), o 1|0 (web mode), ?\n");
       return;
   }
@@ -742,6 +751,7 @@ void uiSync() {
   s.mode = g_cfg.mode;
   s.swap = g_cfg.swap;
   s.hint = g_cfg.hint;
+  s.pace = g_cfg.pace;
   s.level = (uint8_t)g_tutor.level();
   s.group = (uint8_t)g_tutor.group();
   if (memcmp(&s, &shown, sizeof(s)) != 0) {

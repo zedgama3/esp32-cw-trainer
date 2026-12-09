@@ -201,12 +201,38 @@ void Tutor::playSound() {
   if (play_) play_(target_);
 }
 
-void Tutor::replay(uint32_t now) {
-  (void)now;
-  if (st_ != St::Listening && st_ != St::Pause) return;
-  hint_ = true;
+// Help on request (a tap on the screen, or r): clears what you've sent so far and
+// shows the rhythm; asked again while it is showing, plays it.
+void Tutor::help(uint32_t now) {
+  if (st_ != St::Listening) return;
+  sent_n_ = 0;
+  listen_t_ = now;
+  if (!hint_) {
+    hint_ = true;
+    setNote("Send it");
+    printHint();
+    return;
+  }
   setNote("Listen");
   playSound();
+}
+
+// Dits and dahs in the target, and in what has been sent so far.
+int Tutor::targetElements() const {
+  int n = 0;
+  for (int i = 0; i < n_; i++) {
+    size_t used;
+    char s[2] = {target_[i], 0};
+    const char* p = morseFromText(s, &used);
+    if (p) n += (int)strlen(p);
+  }
+  return n;
+}
+
+int Tutor::sentElements() const {
+  int n = 0;
+  for (int i = 0; i < sent_n_; i++) n += (int)strlen(sent_[i].pat);
+  return n;
 }
 
 void Tutor::skip(uint32_t now) {
@@ -240,8 +266,12 @@ void Tutor::update(uint32_t now) {
   switch (st_) {
     case St::Listening:
       if (sent_n_ >= n_ && now - last_t_ >= kQuietDoneMs) judge(now);
-      else if (sent_n_ > 0 && now - last_t_ >= kQuietWaitMs) judge(now);
-      else if (sent_n_ == 0) {
+      else if (sent_n_ > 0 && own_pace_) {
+        // Your own pace: a half-sent answer waits for you. It is judged early only when you
+        // have already sent as many dits and dahs as the target has (letters run together).
+        if (sentElements() >= targetElements() && now - last_t_ >= kQuietDoneMs) judge(now);
+      } else if (sent_n_ > 0 && now - last_t_ >= kQuietWaitMs) judge(now);
+      else if (sent_n_ == 0 && !own_pace_) {
         // Nothing sent yet: first the rhythm, later the sound. listen_t_ restarts after each sound.
         uint32_t waited = now - listen_t_;
         if (sounds_ == 0 && !hint_ && waited >= hint_delay_) {

@@ -21,6 +21,7 @@ struct UiState {
   char mode;        // 'A', 'B', 'S'
   bool swap;
   char hint;        // how the tutor's rhythm hint is drawn: 'B' bars, 'W' words, 'O' never
+  bool pace;        // tutor at your own pace (no timed hints)
   uint8_t level;
   uint8_t group;
 };

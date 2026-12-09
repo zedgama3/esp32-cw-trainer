@@ -15,6 +15,8 @@
 //     rhythm (the hint) appears after a delay, and later still the sound. The
 //     delay grows with how well you know the weakest letter in the group
 //     (know(), 0..5: up when right with no help, down when wrong or played).
+//   - At your own pace (setOwnPace) nothing is timed: help comes only when asked
+//     for (help()) or after a miss, and a half-sent answer waits for you.
 //   - Groups of `group` letters are picked from the letters learned so far (the
 //     newest letter comes up more often).
 //   - 9 of the last 10 first attempts right with no help -> the next letter is added.
@@ -41,7 +43,12 @@ class Tutor {
   bool active() const { return st_ != St::Off; }
   void start(uint32_t now_ms);
   void stop();
-  void replay(uint32_t now_ms);
+  void help(uint32_t now_ms);      // clears what you've sent and shows the rhythm; again -> plays it
+
+  // false (default): hints and the sound come on a timer when you send nothing.
+  // true: your own pace. Nothing is timed; help comes only from help() or after a miss.
+  void setOwnPace(bool on) { own_pace_ = on; }
+  bool ownPace() const { return own_pace_; }
   void skip(uint32_t now_ms);
 
   // Events
@@ -80,6 +87,8 @@ class Tutor {
   void introduce();
   void nextTarget(uint32_t now);
   static int indexOf(char c);
+  int targetElements() const;
+  int sentElements() const;
   void beginAttempt(uint32_t now, bool hint_now, bool sound_now, const char* note);
   void playSound();
   void printHint();
@@ -107,6 +116,7 @@ class Tutor {
   bool first_try_ = true, intro_sound_ = false;
   enum class Next : uint8_t { Target, Retry, Drill, Regroup };  // what follows the pause after a result
   Next next_ = Next::Target;
+  bool own_pace_ = false;
   bool drill_ = false;                 // practising one letter of a missed group
   char drill_c_ = 0;
   char group_save_[kMaxGroup + 1] = {0};
