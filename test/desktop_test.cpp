@@ -3,6 +3,7 @@
 // Desktop tests for the keyer and decoder (no Arduino needed). Run: ./test/run.sh
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <random>
@@ -14,6 +15,7 @@
 #include "keyer.h"
 #include "morse.h"
 #include "player.h"
+#include "randkey.h"
 #include "selftest.h"
 #include "tutor.h"
 
@@ -243,7 +245,33 @@ static void testKeyer() {
   k.setMode(KeyerMode::IambicA);
   s = runKeyer(k, 600, brief);
   printf("  brief squeeze, mode A -> %s\n", s.c_str());
-  CHECK(s == ".", "A sends dit only (got %s)", s.c_str());
+  CHECK(s == ".-", "A remembers the touch too (got %s)", s.c_str());
+
+  // Both sides down from the start, let go during the dah (the second element).
+  // A stops there: the dit side was held, not newly touched. B adds a dit.
+  auto held = [](int t, bool& d, bool& h) { d = h = t < 200; };
+  k.setMode(KeyerMode::IambicA);
+  s = runKeyer(k, 900, held);
+  printf("  squeeze let go during the dah, mode A -> %s\n", s.c_str());
+  CHECK(s == ".-", "A stops after the dah (got %s)", s.c_str());
+  k.setMode(KeyerMode::IambicB);
+  s = runKeyer(k, 900, held);
+  printf("  squeeze let go during the dah, mode B -> %s\n", s.c_str());
+  CHECK(s == ".-.", "B adds a dit (got %s)", s.c_str());
+
+  // Switchpoint: the dit side lingers 20 ms into the dah (which starts at 120).
+  auto linger = [](int t, bool& d, bool& h) { d = t < 140; h = t >= 30 && t < 200; };
+  k.setMode(KeyerMode::IambicB);
+  s = runKeyer(k, 900, linger);
+  CHECK(s == ".-.", "standard B adds a dit for a late release (got %s)", s.c_str());
+  k.setSwitchPct(50);  // 30 ms at 20 WPM
+  k.setMode(KeyerMode::IambicB);
+  s = runKeyer(k, 900, linger);
+  printf("  dit side 20 ms late, B with switchpoint 50%% -> %s\n", s.c_str());
+  CHECK(s == ".-", "before the switchpoint it adds nothing (got %s)", s.c_str());
+  s = runKeyer(k, 900, held);
+  CHECK(s == ".-.", "a squeeze held past the switchpoint still adds (got %s)", s.c_str());
+  k.setSwitchPct(0);
 
   // Tap dah during a long dit run, mode B: dah is remembered.
   k.setMode(KeyerMode::IambicB);
@@ -685,6 +713,7 @@ static std::string runSelfTest(int i, int wobble_seed) {
   Keyer k;
   k.setWpm(c.wpm);
   k.setMode(c.mode == 'A' ? KeyerMode::IambicA : c.mode == 'B' ? KeyerMode::IambicB : KeyerMode::Straight);
+  k.setSwitchPct(c.sp);
   CwDecoder d;
   d.begin(capChar, capWord);
   d.setTiming(k.ditMs(), c.mode == 'S');
@@ -717,7 +746,105 @@ static void testSelfTestScripts() {
   }
 }
 
-int main() {
+// ---------- random Iambic B sending ----------
+struct RandomResult {
+  int groups = 0, wrong = 0, built = 0;
+  uint32_t chars = 0;
+  uint16_t tight = 0;
+  std::string tight_text, first_bad;
+};
+
+// Keys random groups for `seconds` of keying time through pin levels -> Debounce ->
+// Keyer -> CwDecoder, the way the board's `z b` does. The pins are given the
+// board's faults: every edge lands up to 1 ms early or late, and a release takes
+// up to 2 ms more to be seen (the pull-up raising the line).
+static RandomResult runRandom(double seconds, uint32_t seed, uint8_t wpm, uint8_t sp, KeyerMode mode = KeyerMode::IambicB,
+                              int keyer_sp = -1) {
+  RandomResult res;
+  RandomKeying rk;
+  rk.begin(seed, wpm, sp);
+  Keyer k;
+  k.setWpm(wpm);
+  k.setSwitchPct((uint8_t)(keyer_sp < 0 ? sp : keyer_sp));
+  k.setMode(mode);
+  CwDecoder d;
+  d.begin(capChar, capWord);
+  d.setTiming(k.ditMs(), false);
+  Debounce tip(5), ring(5);
+  std::mt19937 rng(seed * 7919u + 1);
+  std::uniform_int_distribution<int> w(-1, 1), rise(0, 2);
+  static StPress p[selftest::kMaxPress];
+  uint32_t now = 0;
+  double keyed = 0;
+  while (keyed < seconds * 1000) {
+    char text[RandomKeying::kTextMax];
+    uint32_t end = 0;
+    int n = rk.next(p, selftest::kMaxPress, text, sizeof(text), &end);
+    if (n < 0) { res.built++; break; }
+    for (int i = 0; i < n; i++) {
+      p[i].on += 2 + w(rng);
+      p[i].off += 2 + w(rng) + rise(rng);
+    }
+    resetCapture();
+    const uint32_t t0 = now + 500, stop = t0 + end + 12 * k.ditMs() + 300;
+    for (; now < stop; now++) {
+      bool dit = false, dah = false;
+      if (now >= t0) selftest::levels(p, n, now - t0, &dit, &dah);
+      d.update(now, k.update(now, tip.update(dit, now), ring.update(dah, now)));
+    }
+    std::string got = g_text;
+    while (!got.empty() && got.back() == ' ') got.pop_back();
+    res.groups++;
+    if (got != text) {
+      res.wrong++;
+      if (res.first_bad.empty()) res.first_bad = std::string("group ") + std::to_string(res.groups) + " sent " + text + " got " + got;
+    }
+    keyed += end;
+  }
+  res.chars = rk.chars();
+  res.tight = rk.tightMs();
+  res.tight_text = rk.tightText();
+  return res;
+}
+
+// seconds = keying time per speed and switchpoint (./test/run.sh <seconds> for a longer soak).
+static void testRandomKeying(double seconds) {
+  printf("random Iambic B sending (%.0f s of keying per row)\n", seconds);
+  const uint8_t wpms[] = {5, 12, 20, 28, 40}, sps[] = {0, 50, 100};
+  uint32_t seed = 1;
+  for (uint8_t wpm : wpms) {
+    for (uint8_t sp : sps) {
+      RandomResult r = runRandom(seconds, seed, wpm, sp);
+      printf("  %2u WPM, switchpoint %3u%%: %5u characters, %d wrong, tightest window %3u ms (%s)\n", (unsigned)wpm,
+             (unsigned)sp, (unsigned)r.chars, r.wrong, (unsigned)r.tight, r.tight_text.c_str());
+      CHECK(r.built == 0, "random keying: a group couldn't be planned (seed %u, %u WPM, sp %u)", (unsigned)seed, (unsigned)wpm, (unsigned)sp);
+      CHECK(r.wrong == 0, "random keying, seed %u, %u WPM, sp %u: %d of %d groups wrong; first: %s", (unsigned)seed,
+            (unsigned)wpm, (unsigned)sp, r.wrong, r.groups, r.first_bad.c_str());
+      CHECK(r.chars >= morseCount() || seconds < 120, "random keying: every character sent");
+      seed++;
+    }
+  }
+  // The same seed gives the same presses.
+  RandomKeying a, b;
+  a.begin(99, 20, 0);
+  b.begin(99, 20, 0);
+  static StPress pa[selftest::kMaxPress], pb[selftest::kMaxPress];
+  char ta[RandomKeying::kTextMax], tb[RandomKeying::kTextMax];
+  uint32_t ea, eb;
+  int na = a.next(pa, selftest::kMaxPress, ta, sizeof(ta), &ea), nb = b.next(pb, selftest::kMaxPress, tb, sizeof(tb), &eb);
+  CHECK(na == nb && na > 0 && !strcmp(ta, tb) && !memcmp(pa, pb, sizeof(StPress) * na), "random keying repeats for a seed");
+  // The test must be able to fail: the same presses into a keyer with other rules come out wrong.
+  RandomResult ra = runRandom(60, 5, 20, 0, KeyerMode::IambicA);
+  printf("  the same sending into Iambic A: %d of %d groups wrong (expected: B's squeezes need B)\n", ra.wrong, ra.groups);
+  CHECK(ra.wrong > 0, "random B keying should not survive Iambic A");
+  RandomResult rs = runRandom(60, 5, 20, 100, KeyerMode::IambicB, 0);
+  printf("  sending planned for switchpoint 100%% into standard B: %d of %d groups wrong\n", rs.wrong, rs.groups);
+  CHECK(rs.wrong > 0, "sending that relies on the switchpoint should not survive standard B");
+}
+
+int main(int argc, char** argv) {
+  double random_seconds = argc > 1 ? atof(argv[1]) : 300;
+  testRandomKeying(random_seconds);
   testSelfTestScripts();
   testMorse();
   testPlayer();

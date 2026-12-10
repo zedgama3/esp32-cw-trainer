@@ -85,7 +85,7 @@
     <div class="card counted" id="keyCard" data-fold="keying">
       <div class="card-h">
         <h2>Your keying</h2>
-        <span class="sub">When you let go of the paddle at the end of each letter. The keyer sends another element if a side is still closed at the cutoff, 1 dit after the tone ends. Faint ticks are your previous letters.</span>
+        <span class="sub">When you let go of the paddle at the end of each letter. Let go once the last element has started (any earlier and it isn't sent) and before the cutoff, 1 dit after the tone ends: the keyer sends another element if a side is still closed then. Faint ticks are your previous letters.</span>
       </div>
       <div id="kGauge"></div>
       <div class="g-text" id="kText"></div>
@@ -216,6 +216,9 @@
           </select>
           <button class="ghost small help-btn" id="btnKeyerHelp" aria-label="Keyer modes explained" title="Iambic A vs B, explained">?</button>
           <div class="sub">Iambic A is the most forgiving while you learn.</div></div>
+
+        <label for="setSp">Iambic B switchpoint</label>
+        <div><input type="number" id="setSp" min="0" max="100" step="10"> <span class="unit">% of a dit</span><div class="sub">How far into each element Iambic B starts counting a side you're still holding. 0 is standard B. Raise it if B adds elements when you let go a moment late. Most radios don't have this setting, so learn to do without it if you can.</div></div>
 
         <span>Paddles</span>
         <div><label class="chk"><input type="checkbox" id="setSwap"> Swap dit and dah</label><div class="sub">Normally dit is the thumb side. Left-handed operators often swap. In straight-key mode, this picks which side keys the tone.</div></div>
@@ -407,10 +410,10 @@
     <p><b>Squeezing</b> (both sides at once) makes it alternate: dit-dah-dit-dah… starting with whichever side closed first (dit wins if both close together). That's what "iambic" means. Squeezing lets experienced ops send letters like C <span class="pt"><i class="dah"></i><i class="dit"></i><i class="dah"></i><i class="dit"></i></span> with one squeeze instead of four separate presses.</p>
 
     <h3>A vs B: what happens when you let go</h3>
-    <p>The only difference is what the keyer does if you release the paddles while an element is still sounding, or if you tap the other side during an element.</p>
+    <p>In both modes a quick tap of the other side while an element is sounding is remembered and sent next, so you don't have to hold it until its turn. The only difference is what the keyer does with a side you were <i>still holding</i> when you let go.</p>
     <ul>
-      <li><b>Iambic A</b> finishes the element that's sounding and stops. Only paddles that are <i>still held</i> when the next element is due count.</li>
-      <li><b>Iambic B</b> remembers that the other side was pressed during the element, and sends <b>one more</b> opposite element after it, even if you've already let go.</li>
+      <li><b>Iambic A</b> finishes the element that's sounding and stops. A side that was held from before, and let go, adds nothing.</li>
+      <li><b>Iambic B</b> counts the other side if it was held at any moment during the element, and sends <b>one more</b> opposite element after it, even if you've already let go.</li>
     </ul>
     <table class="kh-table">
       <thead><tr><th>You do this</th><th>Iambic A sends</th><th>Iambic B sends</th></tr></thead>
@@ -418,7 +421,8 @@
         <tr><td>Squeeze (dah first), let go during the second dah</td><td><span class="pt"><i class="dah"></i><i class="dit"></i><i class="dah"></i></span> K</td><td><span class="pt"><i class="dah"></i><i class="dit"></i><i class="dah"></i><i class="dit"></i></span> C</td></tr>
         <tr><td>Squeeze (dit first), let go during the dah</td><td><span class="pt"><i class="dit"></i><i class="dah"></i></span> A</td><td><span class="pt"><i class="dit"></i><i class="dah"></i><i class="dit"></i></span> R</td></tr>
         <tr><td>Squeeze for R, but let go late (during the last dit)</td><td><span class="pt"><i class="dit"></i><i class="dah"></i><i class="dit"></i></span> R</td><td><span class="pt"><i class="dit"></i><i class="dah"></i><i class="dit"></i><i class="dah"></i></span> (not a letter)</td></tr>
-        <tr><td>Hold dah for O, thumb brushes dit for an instant mid-dah</td><td><span class="pt"><i class="dah"></i><i class="dah"></i><i class="dah"></i></span> O (ignored if you're off it before the next element)</td><td><span class="pt"><i class="dah"></i><i class="dah"></i><i class="dit"></i></span>… a dit gets added</td></tr>
+        <tr><td>Send A, but the dit side is still down for a moment after the dah starts</td><td><span class="pt"><i class="dit"></i><i class="dah"></i></span> A</td><td><span class="pt"><i class="dit"></i><i class="dah"></i><i class="dit"></i></span> R (A again if the switchpoint is set later than your release)</td></tr>
+        <tr><td>Hold dah for O, thumb brushes dit for an instant mid-dah</td><td colspan="2"><span class="pt"><i class="dah"></i><i class="dah"></i><i class="dit"></i></span>… a dit gets added in both modes: a new touch is always remembered</td></tr>
         <tr><td>Hold both the whole time for "O"</td><td colspan="2"><span class="pt"><i class="dit"></i><i class="dah"></i><i class="dit"></i><i class="dah"></i><i class="dit"></i></span> something like &lt;AR&gt; in both modes: dit wins, then they alternate</td></tr>
       </tbody>
     </table>
@@ -426,7 +430,7 @@
 
     <h3>Which should I use?</h3>
     <p><b>If you press one side at a time</b> (no squeezing), A and B behave almost the same. The difference only shows up when the two sides overlap.</p>
-    <p><b>As a beginner, use Iambic A</b> for now. It ignores brief accidental touches of the other side, as long as you're off it before the next element starts, and it never adds an element after you let go. Iambic B is the common default among experienced squeezers. Switching later is easy: it's just timing your release one element earlier.</p>
+    <p><b>As a beginner, use Iambic A</b> for now. It never adds an element after you let go, and a side you release a moment late adds nothing. Iambic B is the common default among experienced squeezers. Switching later is easy: it's just timing your release one element earlier.</p>
     <p>Neither mode can fix a sustained overlap: if both sides are closed, both modes alternate. The fix is a light touch, with only the finger for the side you want moving.</p>
 
     <h3>Straight key</h3>

@@ -26,6 +26,7 @@ struct UiState {
   uint8_t group;
   uint8_t advance;  // first attempts looked at before a letter is added (0 = never added)
   uint8_t sleep;    // minutes without use before the watch turns off (0 = never)
+  uint8_t sp;       // Iambic B switchpoint, % of a dit (0 = standard B)
 };
 
 struct UiTutor {

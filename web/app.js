@@ -119,10 +119,16 @@ function renderGauge() {
 const GAUGE_KEY = { lo: -3.2, hi: 1.8, c: 1, perfect: [-1, -0.2], ticks: [-3, -1, 0, 1],
   tick: (v) => ({ '-3': 'dah starts', '-1': 'dit starts', 0: 'tone ends', 1: 'cutoff' }[v]),
   fmt: (v) => { const ms = Math.round((v - 1) * board.ditMs); return ms > 0 ? `+${ms} ms` : `${ms} ms`; },
-  ends: ['← let go early (safe)', 'late →'],
+  ends: ['← not before it starts', 'late →'],
   zones: [[-3.2, 0, 'good'], [0, 0.6, 'warn'], [0.6, 1, 'crit'], [1, 1.8, 'crit']] };
 
 const elName = (t) => (t === 'h' ? 'dah' : 'dit');
+// When Iambic B starts counting a side that is still held, in words: from the element's
+// first moment (standard B), or from the switchpoint.
+const bHeldRule = () => {
+  const ms = Math.round(((board.cfg.sp || 0) * board.ditMs) / 100);
+  return ms ? `if it is still closed more than ${ms} ms into an element (your switchpoint)` : 'if it is closed at any moment while an element sounds';
+};
 
 function analyzeLetter(L) {
   if (board.cfg.mode === 'S' || selftest.running) return null;
@@ -146,11 +152,13 @@ function analyzeLetter(L) {
     if (prev && prev.t === last.t && drv.start <= prev.start + tol) k.xPrev = (drv.end - prev.end) / dit;
   }
 
-  // Iambic B memory: an element of the other side that wasn't held at the previous cutoff.
-  // B latches any touch of the other side while an element (or its gap) runs and sends it
-  // next; A only looks at the cutoff. The contacts are the debounced states the keyer saw.
+  // Keyer memory: an element of the other side that wasn't held at the previous cutoff.
+  // Both modes remember a new touch of the other side while an element (or its gap) runs
+  // and send it next. Iambic B also remembers a side that was simply still held (past its
+  // switchpoint): "carried" below, which A never sends. The contacts are the debounced
+  // states the keyer saw.
   const memTouch = new Set();
-  if (board.cfg.mode === 'B') {
+  {
     for (let j = 1; j < els.length; j++) {
       const prev = els[j - 1], e = els[j], cut = prev.end + dit;
       if (e.t === prev.t) continue;
@@ -180,11 +188,11 @@ function analyzeLetter(L) {
     if (o > 0) k.overlap += o;
   }
 
-  // Touches that made no element (Iambic A ignores a side let go before the cutoff;
-  // Iambic B remembers it, so there it counts only if nothing followed).
+  // Touches that made no element (a touch of the other side is remembered, so it counts
+  // only if nothing followed).
   for (const c of cs) {
     if (c.end === null || c.start < L.start - tol || memTouch.has(c)) continue;
-    const hit = els.some((e) => e.t === c.p && e.start >= c.start - tol && e.start <= c.end + (board.cfg.mode === 'B' ? 4 * dit : tol));
+    const hit = els.some((e) => e.t === c.p && e.start >= c.start - tol && e.start <= c.end + 4 * dit);
     if (!hit) k.brush.push({ p: c.p, ms: c.end - c.start });
   }
   k.chatter = cs.reduce((n, c) => n + (c.b || 0), 0);
@@ -197,7 +205,7 @@ function keyVerdict(k) {
   if (k.x === null && k.late === null && k.memLast) {
     const pv = elName(k.memLast.prev);
     if (k.memLast.carried) return { z: 'warn', head: 'Added by Iambic B', tip: `The last ${el} wasn't held at the cutoff; the keyer sent it from memory (see below).` };
-    return { z: 'good', head: 'Tapped (Iambic B)', tip: `You tapped the ${el} side during the ${pv} and let go before the cutoff; Iambic B remembered it and sent the ${el}. On Iambic A you'd have to hold it until the ${el} starts.` };
+    return { z: 'good', head: 'Tapped ahead', tip: `You tapped the ${el} side during the ${pv} and let go before the cutoff; the keyer remembered the touch and sent the ${el}.` };
   }
   if (k.late !== null) {
     const ms = Math.round(k.late * dit);
@@ -212,16 +220,18 @@ function keyVerdict(k) {
 function keyNotes(k) {
   const n = [];
   if (k.hes.length) n.push(`Paused <b>${k.hes[0].ms} ms</b> inside the letter: the next side was pressed after the cutoff, so the keyer stopped. Press the next side while the current element is still sounding.`);
-  if (k.overlap > 0.3 * board.ditMs) n.push(`Squeezed: both sides closed together for ${Math.round(k.overlap)} ms. That's normal iambic keying for letters that alternate (C, K, R, F…). It only causes trouble if one side is still held at a cutoff you didn't mean to alternate on.`);
+  if (k.overlap > 0.3 * board.ditMs) n.push(`Squeezed: both sides closed together for ${Math.round(k.overlap)} ms. That's normal iambic keying for letters that alternate (C, K, R, F…). `
+    + (k.mode === 'B' ? `It only causes trouble if a side you've finished with is still down when you didn't mean to alternate: Iambic B sends the other side next ${bHeldRule()}.`
+      : 'It only causes trouble if one side is still held at a cutoff you didn\'t mean to alternate on.'));
   // Only touches carried over from before the previous element are worth a note: a side pressed
-  // and let go during an element is ordinary Iambic B keying (the verdict covers the last one).
+  // and let go during an element is ordinary keying (the verdict covers the last one).
   for (const m of k.mem.filter((x) => x.carried)) {
     const el = elName(m.t), pv = elName(m.prev), which = m.j === k.n - 1 ? `The last ${el}` : `The ${el} in place ${m.j + 1}`;
-    n.push(`<b>Iambic B memory:</b> ${which} wasn't held at the cutoff. It was sent because the ${el} side was still closed ${Math.round(m.into)} ms after the ${pv} began, and Iambic B remembers any touch of the other side while an element sounds and sends it next. `
+    n.push(`<b>Iambic B memory:</b> ${which} wasn't held at the cutoff. It was sent because the ${el} side was still closed ${Math.round(m.into)} ms after the ${pv} began, and Iambic B sends the other side next ${bHeldRule()}. `
       + `If you didn't mean it, let go of the ${el} side as soon as its own element starts sounding, before the ${pv} begins.`);
   }
   if (k.brush.length) n.push(`A brief touch of the ${elName(k.brush[0].p)} side (${Math.round(k.brush[0].ms)} ms) didn't make an element`
-    + (k.mode === 'A' ? ': Iambic A ignores a side let go before the cutoff (Iambic B would have sent it).' : '.'));
+    + '.');
   if (k.chatter) n.push(`The contacts chattered ${k.chatter}× (the board filtered it out).`);
   return n;
 }
@@ -283,8 +293,9 @@ function memAdvice() {
   if (hits < 2) return null;
   const taps = R.filter((k) => k.mem.some((m) => !m.carried)).length;
   return `<b>Iambic B is adding elements.</b> In ${hits} of your last ${R.length} letters, a side you were letting go stayed closed a few ms into the next element, and B remembered it and sent it (an R instead of an A, say). Let go of each side as soon as its own element starts sounding.`
-    + (taps ? ` Iambic A ignores those touches, but it also ignores quick taps: in ${taps} of these letters you tapped the next side and let go before its cutoff, which only works on B. On A, hold each side until its element starts.`
-      : ' Iambic A ignores those touches, which makes it more forgiving while you learn.');
+    + ' Iambic A doesn\'t add them: it remembers a new touch of the other side, but never a side you were still letting go of.'
+    + (taps ? ` Your quick taps ahead (${taps} of these letters) work the same on A.` : '')
+    + ' Or stay on B and raise its switchpoint (Settings → Keyer), which makes B ignore a release that late.';
 }
 
 // The preset (or manual step) one notch slower or faster in letter speed
@@ -867,6 +878,8 @@ function showCfg() {
   set('setFarns', c.farns);
   set('setPitch', c.pitch);
   set('setMode', c.mode);
+  set('setSp', c.sp ?? 0);
+  $('setSp').disabled = c.mode !== 'B' || c.sp === undefined;   // older firmware has no switchpoint
   $('setSwap').checked = !!c.swap;
   const split = c.flink === 0;
   $('setSplit').checked = split && presets.manual;
@@ -1028,6 +1041,7 @@ function bindSettings() {
   }));
   $('setSplit').addEventListener('change', () => conn.send($('setSplit').checked ? `k ${board.cfg.farns}` : 'k ='));
   $('setMode').addEventListener('change', () => conn.send(`m ${$('setMode').value.toLowerCase()}`));
+  $('setSp').addEventListener('change', () => conn.send(`y ${Math.max(0, Math.min(100, Math.round(+$('setSp').value || 0)))}`));
   $('setAwake').checked = prefs.awake;
   if (!('wakeLock' in navigator)) { $('setAwake').disabled = true; $('awakeNote').textContent = 'This browser can\'t keep the screen on.'; }
   $('setAwake').addEventListener('change', () => { prefs.awake = $('setAwake').checked; presets.saveUi(); awake.sync(); });
@@ -1794,12 +1808,19 @@ function keyingWhy(g, want) {
   const extra = got.length === want.length + 1 && got.startsWith(want) ? k.mem.find((m) => m.j === want.length) : null;
   if (extra) {
     const e = el(got.slice(-1)), pv = el(want.slice(-1));
-    return ` <b>Iambic B memory:</b> ${extra.carried ? `the ${e} side was still closed ${Math.round(extra.into)} ms after the ${pv} began` : `the ${e} side was touched during the ${pv}`}, and Iambic B remembers that and sends one more ${e}. Let go of the ${e} side before the ${pv} starts, or switch to Iambic A.`;
+    if (extra.carried) return ` <b>Iambic B memory:</b> the ${e} side was still closed ${Math.round(extra.into)} ms after the ${pv} began, and Iambic B sends the other side next ${bHeldRule()}. Let go of the ${e} side before the ${pv} starts, or switch to Iambic A.`;
+    return ` <b>Touch remembered:</b> the ${e} side was touched during the ${pv}. The keyer remembers a new touch of the other side and sends it next, so it added one more ${e}. Keep that side clear until you want it.`;
   }
   const switches = (p) => [...p].filter((c, i) => i && c !== p[i - 1]).length;
   if (k.overlap > 0.3 * board.ditMs && switches(got) > switches(want)) return ` <b>Squeezed too long:</b> both sides were closed for ${Math.round(k.overlap)} ms, so the keyer alternated more than ${want} needs. Let go of the side you've finished with before the next cutoff.`;
+  // One element short, and the missing one is the same side again: the side was let go
+  // before the cutoff, where the keyer looks for it.
+  if (want.startsWith(got) && got.length < want.length && want[got.length] === got.slice(-1) && k.x !== null && k.x < 1) {
+    const e = el(got.slice(-1));
+    return ` <b>Let go too soon:</b> the ${e} side opened ${Math.max(1, Math.round((1 - k.x) * board.ditMs))} ms before the next ${e} was due, so the keyer stopped. Hold it until you hear that ${e} start, then let go.`;
+  }
   if (want.startsWith(got) && k.hes.length) return ` You paused ${k.hes[0].ms} ms before the next side, so the keyer stopped and the letter ended early. Press the next side while the current element is still sounding.`;
-  if (want.startsWith(got)) return ` The letter ended early: the next side wasn't held at the cutoff${board.cfg.mode === 'A' ? ' (Iambic A ignores a side that was let go before then)' : ''}.`;
+  if (want.startsWith(got) && got.length < want.length) return ` The letter ended early: the ${el(want[got.length])} side wasn't down at the cutoff, and hadn't been touched since the ${el(got.slice(-1))} began.`;
   if (k.brush.length) return ` A brief touch of the ${el(k.brush[0].p === 'h' ? '-' : '.')} side was in there too.`;
   return '';
 }

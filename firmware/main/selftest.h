@@ -25,6 +25,7 @@ struct StCase {
   char mode;           // 'A', 'B', 'S'
   uint8_t wpm;
   const char* expect;  // decoded text (a space = a word gap)
+  uint8_t sp = 0;      // Iambic B switchpoint, % of a dit (0 = standard B)
 };
 
 namespace selftest {

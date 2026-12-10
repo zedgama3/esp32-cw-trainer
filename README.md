@@ -74,7 +74,7 @@ idf.py -B build-s3 -D SDKCONFIG=sdkconfig.s3 -p /dev/ttyACM0 flash monitor
 ```
 
 ## Serial commands
-`w 20` WPM · `f 8` Farnsworth (overall playback speed, 0 = off) · `k 12` Farnsworth expected in your sending, set apart from `f` (`k =` links them again; linked by default) · `p 600` pitch · `m a|b|s` Iambic A / Iambic B / straight · `x` swap paddles · `j` toggle JSON · `t` buzzer test · `z` self-test (`z 0` stops) · `i 5` the watch: minutes without use before it turns itself off (`i 0` = never) · `?` settings.
+`w 20` WPM · `f 8` Farnsworth (overall playback speed, 0 = off) · `k 12` Farnsworth expected in your sending, set apart from `f` (`k =` links them again; linked by default) · `p 600` pitch · `m a|b|s` Iambic A / Iambic B / straight · `y 0` Iambic B switchpoint (0–100, % of a dit into an element before a side still held counts; 0 = standard B) · `x` swap paddles · `j` toggle JSON · `t` buzzer test · `z` self-test (`z 0` stops) · `z b 60` random Iambic B test for 60 s (`z b 60 1234` repeats seed 1234) · `i 5` the watch: minutes without use before it turns itself off (`i 0` = never) · `?` settings.
 End each with Enter. Settings are saved in NVS.
 
 ## Power on the watch

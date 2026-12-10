@@ -29,6 +29,10 @@ const size_t kN = sizeof(kTable) / sizeof(kTable[0]);
 
 }  // namespace
 
+size_t morseCount() { return kN; }
+const char* morsePatternAt(size_t i) { return i < kN ? kTable[i].pat : ""; }
+const char* morseTextAt(size_t i) { return i < kN ? kTable[i].text : ""; }
+
 const char* morseToText(const char* pattern) {
   for (size_t i = 0; i < kN; i++) {
     if (strcmp(kTable[i].pat, pattern) == 0) return kTable[i].text;

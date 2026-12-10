@@ -51,6 +51,7 @@ The firmware tutor is no longer an echo tutor. It shows the letters and you send
 3. **The agent holds facts; models only produce wording.** Calls, names, RST etc. live in `qso_state_t`. Model or template output uses placeholders (`{URCALL} {URNAME} {MYCALL} {MYNAME} {MYQTH} {RST} {MYRIG} {MYANT} {WX}`), and the agent fills them in.
 4. **The decoder reports per-character confidence.** Low-confidence fields get flagged `need_rpt` rather than stored as a guess, which is what drives "PSE AGN".
 5. **Timing:** 1 dit = 1200 / WPM ms. Dah = 3 dits, gap between elements = 1 dit, between characters = 3, between words = 7. Debounce inputs about 5 ms. Support Iambic A and B.
+   - Keyer rules (changed 2026-12-10, after checking them against morsecode.world/iambic.html): both modes remember a new touch of the other side made during an element or its gap. Iambic B also remembers the other side when it is simply still held during the element. Its switchpoint (`y <0-100>`, % of a dit, NVS `swpt`, the "B wait" row on the watch, default 0 = standard B) is how far into the element that starts to count. Most radios have plain A or B only, so the default stays standard.
 6. On-device LLM is **out of scope for the C6** (no PSRAM). Templates and the agent are fine.
 
 ## Build order
@@ -63,11 +64,13 @@ The firmware tutor is no longer an echo tutor. It shows the letters and you send
 ## Layout and commands
 - ESP-IDF project: `firmware/` (`main/` holds the code; `sdkconfig.defaults` sets the target, 1 ms ticks and the USB console). Build and flash steps are in `README.md`.
 - Tasks: the `keyer` task (every 1 ms, high priority) must never block. It sends decoder output to the `console` task through a queue. Settings and text to play flow the other way through length-1 queues. During playback a new paddle press stops the playback (break-in) and is keyed normally; a side already held when playback started counts only after it's let go. The tutor lives in the console task.
-- Keep `keyer.*`, `decoder.*`, `morse.*` (shared table), `player.*` (text → Morse, Farnsworth), `tutor.*` (tutor), `selftest.*` (scripted paddle cases) and `debounce.h` free of ESP-IDF calls. Run `./test/run.sh` (desktop g++ tests) after changing them.
+- Keep `keyer.*`, `decoder.*`, `morse.*` (shared table), `player.*` (text → Morse, Farnsworth), `tutor.*` (tutor), `selftest.*` (scripted paddle cases), `randkey.*` (random Iambic B sending) and `debounce.h` free of ESP-IDF calls. Run `./test/run.sh` (desktop g++ tests) after changing them.
 - The board is plugged into the C6's **native USB** (303a:1001, `/dev/ttyACM0` in WSL via usbipd), so the console is USB-Serial/JTAG.
 - Phase 2 testing: the desktop (Chrome on Windows) stands in for the Android phone. The same page should later work on Android.
 - **Web page**: see `web/CLAUDE.md` (transports, settings, Practice tab, keying analysis). Console output in the firmware goes through `outf`/`outc`/`outs`/`outFlush` (never printf) so it reaches both USB and BLE.
 - Self-test: paddle pins are input + open-drain output, so the self-test (`z`, Settings → Diagnostics) pulls them low itself and runs pin → debounce → keyer → decoder. Every case also runs in `test/desktop_test.cpp` (with ±1 ms wobble) and must give the same text. Released pins take 1–2 ms to rise on this board (internal pull-up + cable capacitance), so scripted chatter gaps are 2 ms.
+- Random Iambic B test (added 2026-12-10): `z b <seconds> [seed]` on the board, `./test/run.sh [seconds]` on the desktop. `randkey.*` sends every character in shuffled order, keyed with the fewest paddle movements and each press and release drawn at random from the window the keyer's rules allow (less 6 ms at each end). A wrong character is therefore a real fault. It runs at the board's current speed and switchpoint, and the same seed gives the same presses on the board and the desktop.
+- Two boards joined by a TRS cable check each other: the one running `z` or `z b` is the paddle for the other, which keys and decodes the same presses with its own clock (set it to the same speed, mode and switchpoint).
 
 ## Versions and deploys
 - **Every deployed version is on GitHub and stays there** (AGPL: the hosted page links to the exact source it runs). Deploy only committed work. web-k0jin's `tools/sync-cw-trainer.sh` enforces this: it refuses a dirty tree, pushes `main`, and for any other branch pushes it plus a `deploy/<rev>` tag that keeps the commit reachable. Never delete `deploy/*` tags or force-push `main`.

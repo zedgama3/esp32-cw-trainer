@@ -13,13 +13,16 @@ const StCase kCases[] = {
   {"B clean", "The same in Iambic B", 'B', 20, "PARIS"},
   {"Contact bounce", "Every press and release chatters for 3 ms; the 5 ms debounce must hide it", 'A', 20, "PARIS"},
   {"Held too long", "K, but the last dah is held 0.3 dit past the keyer's cutoff: an extra dah is added", 'A', 20, "Y"},
-  {"Let go too soon (A)", "A: the dah side is tapped during the dit and released before the dah is due. A drops it", 'A', 20, "E"},
-  {"Let go too soon (B)", "The same tap in Iambic B: B remembers it and sends the dah", 'B', 20, "A"},
+  {"Tapped ahead (A)", "A: the dah side is tapped during the dit and let go before the dah is due. The touch is remembered", 'A', 20, "A"},
+  {"Tapped ahead (B)", "The same tap in Iambic B: remembered too", 'B', 20, "A"},
   {"Squeeze, release early (A)", "Squeeze dah first, let go during the second dah: A sends K", 'A', 20, "K"},
   {"Squeeze, release early (B)", "The same squeeze in Iambic B adds one more element: C", 'B', 20, "C"},
-  {"Brushed dit during O (A)", "Dah held for O, dit brushed for 30 ms mid-dah: A ignores it", 'A', 20, "O"},
-  {"Brushed dit during O (B)", "The same brush in Iambic B: a dit gets added, and the still-held dah follows it (Q)", 'B', 20, "Q"},
+  {"Brushed dit during O (A)", "Dah held for O, dit brushed for 30 ms mid-dah: the touch adds a dit, then A stops (G)", 'A', 20, "G"},
+  {"Brushed dit during O (B)", "The same brush in Iambic B: the dit is added, and the dah side, still held during it, follows (Q)", 'B', 20, "Q"},
   {"Both sides held", "Both paddle sides closed (dit 3 ms first), held for five elements: they alternate into <AR>", 'A', 20, "<AR>"},
+  {"Same side let go early", "Dit held for I but let go a quarter dit before the second dit is due: the same side isn't remembered, so only E", 'B', 20, "E"},
+  {"Other side still down", "A, but the dit side is still down a quarter dit into the dah: B remembers it and adds a dit (R)", 'B', 20, "R"},
+  {"Other side, B waiting", "The same late release with the switchpoint at half a dit: B hasn't started listening, so it's A", 'B', 20, "A", 50},
   {"Letter gap 1.4 dits", "Two Es with a 1.4-dit gap: too short, they merge into I", 'A', 20, "I"},
   {"Letter gap 2.2 dits", "A rushed but readable gap: two letters", 'A', 20, "EE"},
   {"Letter gap 3 dits", "The ideal letter gap", 'A', 20, "EE"},
@@ -166,15 +169,22 @@ int build(int i, StPress* out, int max, uint32_t* end_ms) {
       b.add(0, 0, 12.5f * d);
       b.add(1, 3, 12.5f * d);
       break;
-    case 11: iambicText(b, "EE", 0, d, 0.5f, 0.5f, 1.4f); break;
-    case 12: iambicText(b, "EE", 0, d, 0.5f, 0.5f, 2.2f); break;
-    case 13: iambicText(b, "EE", 0, d, 0.5f, 0.5f, 3.0f); break;
-    case 14: iambicText(b, "EE", 0, d, 0.5f, 0.5f, 5.5f); break;
-    case 15: straightText(b, "PARIS", 0, d, 0, 3, 1); break;
-    case 16: straightText(b, "PARIS", 0, d, 0.2f, 3, 7); break;
-    case 17: straightText(b, "PARIS", 0, d, 0.35f, 3, 4); break;
-    case 18: straightText(b, "PARIS", 0, d, 0, 2, 1); break;
-    case 19: straightText(b, "PARIS", 0, d, 0, 3, 1); b.bounce(); break;
+    case 11:             // dits due at 0 and 2: released at 1.75
+      b.add(0, 0, 1.75f * d);
+      break;
+    case 12: case 13:    // dit [0,1) dah [2,5): dit side released at 2.25, dah side mid-dah
+      b.add(0, 0, 2.25f * d);
+      b.add(1, 0.5f * d, 3.5f * d);
+      break;
+    case 14: iambicText(b, "EE", 0, d, 0.5f, 0.5f, 1.4f); break;
+    case 15: iambicText(b, "EE", 0, d, 0.5f, 0.5f, 2.2f); break;
+    case 16: iambicText(b, "EE", 0, d, 0.5f, 0.5f, 3.0f); break;
+    case 17: iambicText(b, "EE", 0, d, 0.5f, 0.5f, 5.5f); break;
+    case 18: straightText(b, "PARIS", 0, d, 0, 3, 1); break;
+    case 19: straightText(b, "PARIS", 0, d, 0.2f, 3, 7); break;
+    case 20: straightText(b, "PARIS", 0, d, 0.35f, 3, 4); break;
+    case 21: straightText(b, "PARIS", 0, d, 0, 2, 1); break;
+    case 22: straightText(b, "PARIS", 0, d, 0, 3, 1); b.bounce(); break;
   }
   uint32_t end = 0;
   for (int k = 0; k < b.n; k++) if (out[k].off > end) end = out[k].off;

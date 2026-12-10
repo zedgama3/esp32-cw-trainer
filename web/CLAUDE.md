@@ -30,11 +30,12 @@ The training page: live timing strip, gap histogram, in-browser tutor, history i
 ## "Your keying" card (iambic only)
 - Uses the board's paddle contact events (`c`). For each letter it measures when the side that drove the last element was let go, relative to the keyer's cutoff (mark end + 1 dit). It also reports pauses inside letters and ignored touches, and suggests a slower or faster speed.
 - Squeezes (both sides closed) are shown neutrally and never count against the speed advice: they're the normal way to send C, K, R… Only the drill, which knows the intended letter, blames a squeeze, and only when the letter came out with more dit/dah switches than intended.
-- Keyer-mode aware. In Iambic B it finds elements sent from B's memory: the other side was touched during an element but not held at the cutoff.
-  - A touch carried over from before the previous element (e.g. dit side still closed as the dah starts → R instead of A) gets a note.
-  - Repeated ones get advice with a "Switch to Iambic A" button. The advice warns if the user also relies on quick taps, which A ignores.
-  - A press made and released during an element is normal B keying, so it's only shown as the verdict.
-  - In Iambic A, ignored touches say B would have sent them.
+- Keyer-mode aware. It finds elements sent from the keyer's memory: the other side was touched during an element but not held at the cutoff.
+  - A press made and released during an element is a tap ahead, which both modes remember (changed 2026-12-10; Iambic A used to ignore it). It's only shown as the verdict.
+  - A touch carried over from before the previous element (e.g. dit side still closed as the dah starts → R instead of A) only happens in Iambic B and gets a note.
+  - The drill (`keyingWhy`) also names a same side let go too soon (S sent as I: the side opened before the cutoff where the next dit was due) and a remembered touch that added an element.
+  - Text about what B counts goes through `bHeldRule()`, which words it for the current switchpoint.
+  - Repeated ones get advice with a "Switch to Iambic A" button, and point to the Iambic B switchpoint (Settings → Keyer, command `y`, `sp` in `cfg`), which makes B ignore a release that late.
 
 ## Tutor tab
 - Options live in Settings → Tutor (the tab's Options button opens it via `openSettings('tutor')`). Saved in `cw.tutor.v1` with level/group/stats; `TUTOR_OPTS`/`TUTOR_DEFAULTS` in `app.js`:

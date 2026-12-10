@@ -17,6 +17,8 @@
 //                 breaks and reported gaps use the stretched spacing); k = re-links to f
 //   p <200-2000>  sidetone pitch, Hz
 //   m a|b|s       Iambic A, Iambic B, straight key (tip; ring when swapped)
+//   y <0-100>     Iambic B switchpoint: how far into an element (% of a dit) before a
+//                 held other side counts. 0 = standard B; higher forgives a late release.
 //   x             swap dit/dah paddles
 //   j             toggle the JSON line printed after each word
 //   t             buzzer test (tells an active buzzer from a passive one)
@@ -27,6 +29,10 @@
 //   z | z 0       self-test: plays scripted paddle presses on the paddle pins (open
 //                 drain) and checks what the keyer + decoder make of them; z 0 stops.
 //                 Hands off the paddle while it runs (about 40 s).
+//   z b [s] [seed] random Iambic B test for s seconds (default 60): every character in
+//                 shuffled order, keyed with random timing inside what the keyer's
+//                 rules allow, at the current speed and switchpoint. The same seed
+//                 repeats the same presses (also in ./test/run.sh).
 //   o 1 | o 0     web mode on/off: output becomes one JSON object per line (for the
 //                 web page; see web/PROTOCOL.md). Not saved: a reset turns it off.
 //   i <0-60>      the watch: minutes without use before it turns itself off (0 = never).
@@ -67,6 +73,7 @@
 #include "keyer.h"
 #include "out.h"
 #include "player.h"
+#include "randkey.h"
 #include "selftest.h"
 #include "tutor.h"
 #include "ui.h"
@@ -85,6 +92,7 @@ struct Settings {
   bool pace;       // tutor at your own pace: no timed hints
   char hint;       // screen only: rhythm under the tutor's letters, 'B' bars, 'W' words, 'O' off
   uint8_t sleep;   // the watch: minutes without use before it turns off (0 = never)
+  uint8_t sp;      // Iambic B switchpoint, % of a dit (0 = standard B)
 };
 
 uint8_t sendFarns(const Settings& s) { return s.flink ? s.farns : s.fsend; }
@@ -92,7 +100,7 @@ uint8_t sendFarns(const Settings& s) { return s.flink ? s.farns : s.fsend; }
 float sendGapScale(const Settings& s) { return farnsworthGapScale(s.wpm, sendFarns(s)); }
 
 struct Event {
-  enum Type : uint8_t { Char, Word, PlayDone, SelfTest } type;
+  enum Type : uint8_t { Char, Word, PlayDone, SelfTest, RandTest } type;
   char s[8];
   char pat[10];
   float conf;
@@ -101,6 +109,12 @@ struct Event {
   int16_t st;      // SelfTest: case index; -1 = started, -2 = finished, -3 = aborted
   uint8_t st_ok;   // SelfTest: case passed / number passed (finished); PlayDone: 1 = paddle break-in
   char st_got[24]; // SelfTest: decoded text
+  // RandTest: st = group number (from 0), -2 = finished, -3 = stopped; st_ok and st_got as above
+  char st_exp[RandomKeying::kTextMax];  // the group as sent
+  uint32_t st_chars;                    // finished: characters sent
+  uint16_t st_groups, st_wrong;         // finished: groups sent, groups that came out wrong
+  uint16_t st_tight;                    // finished: narrowest timing window used, ms
+  char st_tightc[8];                    //           and its character
 };
 
 struct Edge {
@@ -122,7 +136,9 @@ std::atomic<bool> g_web{false};  // JSON output for the web page
 Settings g_cfg;            // owned by the console task after startup
 nvs_handle_t g_nvs;
 std::atomic<bool> g_buzzerTest{false};  // console -> keyer: run the buzzer test
-std::atomic<int> g_selfTestCmd{0};      // console -> keyer: 1 = start the self-test, 2 = stop
+std::atomic<int> g_selfTestCmd{0};      // console -> keyer: 1 = start the self-test, 2 = stop, 3 = start the random test
+std::atomic<uint32_t> g_randSecs{60};   // random test: how long, and its seed
+std::atomic<uint32_t> g_randSeed{1};
 std::atomic<bool> g_selfTestBusy{false};
 std::atomic<bool> g_dark{false};        // console -> keyer: the screen is dark, so a paddle press only wakes it
 std::atomic<uint32_t> g_activeMs{0};    // when the device was last used (paddle, playback, touch, command): the sleep timer
@@ -241,9 +257,16 @@ void keyerTask(void*) {
   static StPress stP[selftest::kMaxPress];
   int stIdx = -1, stN = 0, stPass = 0;
   uint32_t stT0 = 0, stEnd = 0;
+  // Random test (shares the self-test's pin driving and capture)
+  static RandomKeying rk;
+  static char rtText[RandomKeying::kTextMax];
+  bool stRand = false;
+  uint32_t rtUntil = 0;
+  uint16_t rtGroups = 0, rtWrong = 0;
 
   auto applySettings = [&](const Settings& s) {
     keyer.setWpm(s.wpm);
+    keyer.setSwitchPct(s.sp);
     keyer.setMode(modeFrom(s.mode));
     // Keyer marks are exact, so the decoder uses the keyer's timing.
     // A straight key needs the decoder to learn the sender's timing.
@@ -261,6 +284,7 @@ void keyerTask(void*) {
   auto stBegin = [&](int i, uint32_t now) {
     const StCase& c = selftest::info(i);
     keyer.setWpm(c.wpm);
+    keyer.setSwitchPct(c.sp);
     keyer.setMode(modeFrom(c.mode));
     decoder.setTiming(keyer.ditMs(), c.mode == 'S');
     decoder.setGapScale(1);
@@ -271,13 +295,35 @@ void keyerTask(void*) {
     stEnd = stT0 + end + (c.mode == 'S' ? 1500 : 12 * keyer.ditMs() + 300);
     stIdx = i;
   };
+  // Random test: the next group, keyed at the user's speed and switchpoint in Iambic B.
+  auto rtBegin = [&](uint32_t now) {
+    uint32_t end = 0;
+    stN = rk.next(stP, selftest::kMaxPress, rtText, sizeof(rtText), &end);
+    if (stN < 0) { stN = 0; snprintf(rtText, sizeof(rtText), "(not built)"); }
+    stT0 = now + 500;
+    stEnd = stT0 + end + 12 * keyer.ditMs() + 300;
+    stIdx = 0;
+  };
   auto stFinish = [&](bool aborted) {
     gpio_set_level((gpio_num_t)PIN_DIT, 1);
     gpio_set_level((gpio_num_t)PIN_DAH, 1);
     g_stCapture = false;
     stIdx = -1;
     applySettings(cur);
-    stPost(aborted ? -3 : -2, (uint8_t)stPass, nullptr);
+    if (stRand) {
+      Event e = {};
+      e.type = Event::RandTest;
+      e.st = aborted ? -3 : -2;
+      e.st_chars = rk.chars();
+      e.st_groups = rtGroups;
+      e.st_wrong = rtWrong;
+      e.st_tight = rk.tightMs();
+      snprintf(e.st_tightc, sizeof(e.st_tightc), "%s", rk.tightText());
+      xQueueSend(g_events, &e, 0);
+      stRand = false;
+    } else {
+      stPost(aborted ? -3 : -2, (uint8_t)stPass, nullptr);
+    }
     g_selfTestBusy = false;
   };
   int testStep = -1;        // buzzer test: -1 = off, else 0..3
@@ -303,6 +349,7 @@ void keyerTask(void*) {
       } else if (!have || s.wpm != cur.wpm || s.mode != cur.mode) {
         applySettings(s);
       } else {
+        keyer.setSwitchPct(s.sp);
         decoder.setGapScale(sendGapScale(s));
       }
       if (!have || s.pitch != cur.pitch) tonePitch(s.pitch);
@@ -331,6 +378,17 @@ void keyerTask(void*) {
       g_selfTestBusy = true;
       stPost(-1, (uint8_t)selftest::count(), nullptr);
       stBegin(0, now);
+    } else if (cmd == 3 && stIdx < 0) {
+      player.stop();
+      g_selfTestBusy = true;
+      stRand = true;
+      rtGroups = rtWrong = 0;
+      rk.begin(g_randSeed, cur.wpm, cur.sp);
+      rtUntil = now + g_randSecs * 1000u;
+      keyer.setMode(KeyerMode::IambicB);
+      decoder.setTiming(keyer.ditMs(), false);
+      decoder.setGapScale(1);
+      rtBegin(now);
     } else if (cmd == 2 && stIdx >= 0) {
       stFinish(true);
     }
@@ -345,11 +403,25 @@ void keyerTask(void*) {
       if (now >= stEnd) {
         g_stCapture = false;
         while (g_stLen && g_stGot[g_stLen - 1] == ' ') g_stGot[--g_stLen] = 0;
-        bool ok = strcmp(g_stGot, selftest::info(stIdx).expect) == 0;
-        if (ok) stPass++;
-        stPost((int16_t)stIdx, ok, g_stGot);
-        if (stIdx + 1 < selftest::count()) stBegin(stIdx + 1, now);
-        else stFinish(false);
+        if (stRand) {
+          Event e = {};
+          e.type = Event::RandTest;
+          e.st = (int16_t)(rtGroups % 30000);
+          e.st_ok = strcmp(g_stGot, rtText) == 0;
+          snprintf(e.st_got, sizeof(e.st_got), "%s", g_stGot);
+          snprintf(e.st_exp, sizeof(e.st_exp), "%s", rtText);
+          xQueueSend(g_events, &e, 0);
+          rtGroups++;
+          if (!e.st_ok) rtWrong++;
+          if ((int32_t)(now - rtUntil) >= 0 || stN == 0) stFinish(false);
+          else rtBegin(now);
+        } else {
+          bool ok = strcmp(g_stGot, selftest::info(stIdx).expect) == 0;
+          if (ok) stPass++;
+          stPost((int16_t)stIdx, ok, g_stGot);
+          if (stIdx + 1 < selftest::count()) stBegin(stIdx + 1, now);
+          else stFinish(false);
+        }
       }
     }
 
@@ -454,7 +526,7 @@ void loadSettings() {
   ESP_ERROR_CHECK(err);
   ESP_ERROR_CHECK(nvs_open("cw", NVS_READWRITE, &g_nvs));
 
-  g_cfg = {DEFAULT_WPM, DEFAULT_FARNSWORTH, DEFAULT_PITCH_HZ, DEFAULT_MODE, false, true, DEFAULT_FARNSWORTH, true, false, 'B', DEFAULT_SLEEP_MIN};
+  g_cfg = {DEFAULT_WPM, DEFAULT_FARNSWORTH, DEFAULT_PITCH_HZ, DEFAULT_MODE, false, true, DEFAULT_FARNSWORTH, true, false, 'B', DEFAULT_SLEEP_MIN, 0};
   uint8_t u8;
   uint16_t u16;
   int8_t i8;
@@ -470,6 +542,7 @@ void loadSettings() {
   g_tutor.setOwnPace(g_cfg.pace);
   if (nvs_get_u8(g_nvs, "hint", &u8) == ESP_OK && (u8 == 'B' || u8 == 'W' || u8 == 'O')) g_cfg.hint = (char)u8;
   if (nvs_get_u8(g_nvs, "sleep", &u8) == ESP_OK && u8 <= MAX_SLEEP_MIN) g_cfg.sleep = u8;
+  if (nvs_get_u8(g_nvs, "swpt", &u8) == ESP_OK && u8 <= 100) g_cfg.sp = u8;
   if (nvs_get_u8(g_nvs, "tlevel", &u8) == ESP_OK) g_tutor.setLevel(u8);
   if (nvs_get_u8(g_nvs, "tgroup", &u8) == ESP_OK) g_tutor.setGroup(u8);
   if (nvs_get_u8(g_nvs, "tadv", &u8) == ESP_OK) g_tutor.setAdvance(u8);
@@ -495,6 +568,7 @@ void saveSettings() {
   nvs_set_u8(g_nvs, "hint", (uint8_t)g_cfg.hint);
   nvs_set_u8(g_nvs, "pace", g_cfg.pace);
   nvs_set_u8(g_nvs, "sleep", g_cfg.sleep);
+  nvs_set_u8(g_nvs, "swpt", g_cfg.sp);
   nvs_set_u8(g_nvs, "tlevel", (uint8_t)g_tutor.level());
   nvs_set_u8(g_nvs, "tgroup", (uint8_t)g_tutor.group());
   nvs_set_u8(g_nvs, "tadv", (uint8_t)g_tutor.advance());
@@ -596,12 +670,14 @@ void batteryUpdate(uint32_t) {}
 
 void printSettings() {
   if (g_web) {
-    outf("{\"t\":\"cfg\",\"wpm\":%u,\"farns\":%u,\"pitch\":%u,\"mode\":\"%c\",\"swap\":%d,\"fsend\":%u,\"flink\":%d,\"gk\":%.3f}\n",
-           (unsigned)g_cfg.wpm, (unsigned)g_cfg.farns, (unsigned)g_cfg.pitch, g_cfg.mode, g_cfg.swap ? 1 : 0,
+    outf("{\"t\":\"cfg\",\"wpm\":%u,\"farns\":%u,\"pitch\":%u,\"mode\":\"%c\",\"sp\":%u,\"swap\":%d,\"fsend\":%u,\"flink\":%d,\"gk\":%.3f}\n",
+           (unsigned)g_cfg.wpm, (unsigned)g_cfg.farns, (unsigned)g_cfg.pitch, g_cfg.mode, (unsigned)g_cfg.sp, g_cfg.swap ? 1 : 0,
            (unsigned)sendFarns(g_cfg), g_cfg.flink ? 1 : 0, (double)sendGapScale(g_cfg));
     return;
   }
-  const char* mode = g_cfg.mode == 'A' ? "Iambic A" : g_cfg.mode == 'S' ? "Straight" : "Iambic B";
+  char mode[40];
+  if (g_cfg.mode == 'B' && g_cfg.sp) snprintf(mode, sizeof(mode), "Iambic B (switchpoint %u%%)", (unsigned)g_cfg.sp);
+  else snprintf(mode, sizeof(mode), "%s", g_cfg.mode == 'A' ? "Iambic A" : g_cfg.mode == 'S' ? "Straight" : "Iambic B");
   auto fw = [](char* buf, size_t n, uint8_t f) {
     if (f && f < g_cfg.wpm) snprintf(buf, n, "%u WPM", (unsigned)f);
     else snprintf(buf, n, "off");
@@ -754,6 +830,43 @@ void jsonStr(const char* p) {
   outc('"');
 }
 
+void printRandTest(const Event& e) {
+  if (e.st >= 0) {  // one group
+    if (g_web) {
+      outf("{\"t\":\"rt\",\"i\":%d,\"exp\":", e.st);
+      jsonStr(e.st_exp);
+      outf(",\"got\":");
+      jsonStr(e.st_got);
+      outf(",\"ok\":%u}\n", (unsigned)e.st_ok);
+    } else if (e.st_ok) {
+      outf("  ok   %s\n", e.st_exp);
+    } else {
+      outf("  FAIL sent %s  got %s  (group %d)\n", e.st_exp, e.st_got, e.st + 1);
+    }
+    if (!e.st_ok) {
+      char line[72];
+      snprintf(line, sizeof(line), "FAIL %s > %s\n", e.st_exp, e.st_got);
+      uiLog(line);
+    }
+    return;
+  }
+  bool aborted = e.st == -3;
+  char line[96];
+  snprintf(line, sizeof(line), "%s: %u characters, %u of %u groups wrong\n", aborted ? "Stopped" : "Done", (unsigned)e.st_chars,
+           (unsigned)e.st_wrong, (unsigned)e.st_groups);
+  uiLog(line);
+  if (g_web) {
+    outf("{\"t\":\"rt\",\"done\":1,\"chars\":%u,\"groups\":%u,\"wrong\":%u,\"tight\":%u,\"tightc\":", (unsigned)e.st_chars,
+         (unsigned)e.st_groups, (unsigned)e.st_wrong, (unsigned)e.st_tight);
+    jsonStr(e.st_tightc);
+    outf(",\"seed\":%" PRIu32 ",\"abort\":%d}\n", g_randSeed.load(), aborted ? 1 : 0);
+  } else {
+    outf("Random test %s: %u characters in %u groups, %u wrong. Narrowest timing window used: %u ms (%s). Seed %" PRIu32 ".\n",
+         aborted ? "stopped" : "done", (unsigned)e.st_chars, (unsigned)e.st_groups, (unsigned)e.st_wrong, (unsigned)e.st_tight,
+         e.st_tightc, g_randSeed.load());
+  }
+}
+
 void printSelfTest(const Event& e) {
   int n = selftest::count();
   {
@@ -839,6 +952,10 @@ void handleCommand(const char* line) {
       if (arg != 'A' && arg != 'B' && arg != 'S') { report("Mode must be a, b or s"); return; }
       g_cfg.mode = arg;
       break;
+    case 'y':
+      if (!isdigit((unsigned char)arg) || v < 0 || v > 100) { report("y <0-100> = Iambic B switchpoint, %% of a dit (0 = standard B)"); return; }
+      g_cfg.sp = (uint8_t)v;
+      break;
     case 'x': g_cfg.swap = !g_cfg.swap; break;
     case 'k':
       if (arg == '=') { g_cfg.flink = true; break; }
@@ -859,12 +976,33 @@ void handleCommand(const char* line) {
              "Active buzzer: beeps by itself in step 1 or 2. Passive: only clicks there, plays tones in 3 and 4.\n");
       g_buzzerTest = true;
       return;
-    case 'z':
+    case 'z': {
+      if (arg == 'B') {
+        if (g_selfTestBusy) { report("A test is already running (z 0 stops it)"); return; }
+        long secs = 60;
+        unsigned long seed = 0;
+        sscanf(line + 1, " %*c %ld %lu", &secs, &seed);
+        if (secs < 1 || secs > 36000) { report("z b <seconds> [seed]: 1 to 36000 seconds"); return; }
+        if (!seed) seed = (esp_random() % 99999u) + 1;
+        if (g_tutor.active()) { stopPlayback(); g_tutor.stop(); }
+        g_randSecs = (uint32_t)secs;
+        g_randSeed = (uint32_t)seed;
+        if (g_web) {
+          outf("{\"t\":\"rt\",\"start\":1,\"secs\":%ld,\"seed\":%lu,\"wpm\":%u,\"sp\":%u}\n", secs, seed, (unsigned)g_cfg.wpm, (unsigned)g_cfg.sp);
+        } else {
+          outf("\nRandom Iambic B test: %ld s at %u WPM, switchpoint %u%%, seed %lu. Hands off the paddle. (z 0 stops)\n", secs,
+               (unsigned)g_cfg.wpm, (unsigned)g_cfg.sp, seed);
+        }
+        uiLog("\nRandom Iambic B test\n");
+        g_selfTestCmd = 3;
+        return;
+      }
       if (line[1] && v == 0) { g_selfTestCmd = 2; return; }
-      if (g_selfTestBusy) { report("Self-test already running (z 0 stops it)"); return; }
+      if (g_selfTestBusy) { report("A test is already running (z 0 stops it)"); return; }
       if (g_tutor.active()) { stopPlayback(); g_tutor.stop(); }
       g_selfTestCmd = 1;
       return;
+    }
     case 'e':
       if (g_selfTestBusy) { report("Wait for the self-test to finish"); return; }
       if (g_web) { report("The serial tutor is off in web mode (the page has its own)"); return; }
@@ -951,7 +1089,8 @@ void handleCommand(const char* line) {
     case '?': break;
     default:
       if (g_web) { report("unknown command"); return; }
-      outf("\nCommands: w <wpm>, f <wpm> (Farnsworth), k <wpm>|= (sending Farnsworth, = links to f), p <hz>, m a|b|s, x (swap), j (JSON), h b|w|o (screen hints), t (buzzer test), z (self-test),\n"
+      outf("\nCommands: w <wpm>, f <wpm> (Farnsworth), k <wpm>|= (sending Farnsworth, = links to f), p <hz>, m a|b|s, y <0-100> (Iambic B switchpoint), x (swap), j (JSON), h b|w|o (screen hints), t (buzzer test),\n"
+             "          z (self-test), z b <seconds> [seed] (random Iambic B test),\n"
              "          e (tutor), r (hint, again = hear it), n (skip), q (quit tutor), a 1|0 (own pace), l <level>, g <group>, d <n> (rounds before a new letter, 0 = never),\n"
              "          s <text> (play), o 1|0 (web mode), i <min> (the watch: turn off when not used, 0 = never), b (the watch: battery), ?\n");
       return;
@@ -989,6 +1128,7 @@ void uiSync() {
   s.group = (uint8_t)g_tutor.group();
   s.advance = (uint8_t)g_tutor.advance();
   s.sleep = g_cfg.sleep;
+  s.sp = g_cfg.sp;
   if (memcmp(&s, &shown, sizeof(s)) != 0) {
     shown = s;
     uiState(s);
@@ -1064,11 +1204,15 @@ void consoleTask(void*) {
           printWord(e.word);
         } else if (e.type == Event::SelfTest) {
           printSelfTest(e);
+        } else if (e.type == Event::RandTest) {
+          printRandTest(e);
         } else {
           outs(e.st_ok ? "{\"t\":\"pd\",\"brk\":1}\n" : "{\"t\":\"pd\"}\n");
         }
       } else if (e.type == Event::SelfTest) {
         printSelfTest(e);
+      } else if (e.type == Event::RandTest) {
+        printRandTest(e);
       } else if (g_tutor.active()) {
         // The tutor prints what you send and ignores word boundaries.
         if (e.type == Event::Char) g_tutor.onChar(e.s, e.pat, e.gap, now);

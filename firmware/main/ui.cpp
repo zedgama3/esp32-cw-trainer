@@ -66,7 +66,7 @@ lv_obj_t* g_logBox;
 lv_obj_t* g_log;
 
 // Settings rows: label showing the value, and what the -/+ buttons send.
-enum Row { RowWpm, RowFarns, RowPitch, RowLevel, RowGroup, RowAdvance, RowSleep, RowCount };
+enum Row { RowWpm, RowFarns, RowPitch, RowLevel, RowGroup, RowAdvance, RowSleep, RowSwitch, RowCount };
 lv_obj_t* g_rowVal[RowCount];
 lv_obj_t* g_modeLbl;
 lv_obj_t* g_swapLbl;
@@ -328,6 +328,7 @@ void onStep(lv_event_t* e) {
       send("d %d", a);
       break;
     }
+    case RowSwitch: send("y %d", clampi((g_st.sp / 10 + dir) * 10, 0, 100)); break;
     case RowSleep: {
       // Minutes, then "off" (0) past the longest. A value set from the console steps to the nearest of these.
       static const uint8_t opts[] = {1, 2, 5, 10, 30, 0};
@@ -517,6 +518,7 @@ void build(const char* version) {
   stepRow(p, RowGroup, "Group");
   stepRow(p, RowAdvance, "Pace");
   stepRow(p, RowSleep, "Sleep");
+  stepRow(p, RowSwitch, "B wait");  // Iambic B switchpoint
   lv_obj_set_size(button(p, "", onHint, nullptr, &g_hintLbl), LV_PCT(100), 46);
   lv_obj_set_size(button(p, "", onMode, nullptr, &g_modeLbl), LV_PCT(100), 46);
   lv_obj_set_size(button(p, "", onSwap, nullptr, &g_swapLbl), LV_PCT(100), 46);
@@ -547,6 +549,8 @@ void settingsDraw() {
   else lv_label_set_text(g_rowVal[RowAdvance], "hold");
   if (g_st.sleep) lv_label_set_text_fmt(g_rowVal[RowSleep], "%um", (unsigned)g_st.sleep);
   else lv_label_set_text(g_rowVal[RowSleep], "off");
+  if (g_st.sp) lv_label_set_text_fmt(g_rowVal[RowSwitch], "%u%%", (unsigned)g_st.sp);
+  else lv_label_set_text(g_rowVal[RowSwitch], "std");
   lv_label_set_text(g_paceLbl, g_st.pace ? "My pace" : "Timed");
   lv_label_set_text_fmt(g_hintLbl, "Hints: %s", g_st.hint == 'W' ? "words" : g_st.hint == 'O' ? "off" : "bars");
   lv_label_set_text_fmt(g_modeLbl, "Key: %s", g_st.mode == 'A' ? "Iambic A" : g_st.mode == 'S' ? "Straight" : "Iambic B");

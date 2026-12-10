@@ -21,13 +21,19 @@ void Keyer::start(El e, uint32_t at_ms) {
   t0_ = at_ms;
 }
 
-void Keyer::latch(bool dit, bool dah) {
-  if (cur_ == El::Dah && dit) dit_mem_ = true;
-  if (cur_ == El::Dit && dah) dah_mem_ = true;
+void Keyer::latch(bool dit, bool dah, bool held_counts) {
+  bool dit_new = dit && !dit_was_, dah_new = dah && !dah_was_;
+  if (cur_ == El::Dah && (dit_new || (dit && held_counts))) dit_mem_ = true;
+  if (cur_ == El::Dit && (dah_new || (dah && held_counts))) dah_mem_ = true;
 }
 
 bool Keyer::update(uint32_t now, bool dit, bool dah) {
-  if (mode_ == KeyerMode::Straight) return dit;
+  if (mode_ == KeyerMode::Straight) {
+    dit_was_ = dit;
+    dah_was_ = dah;
+    return dit;
+  }
+  const bool b = (mode_ == KeyerMode::IambicB);
 
   switch (st_) {
     case St::Idle:
@@ -36,7 +42,7 @@ bool Keyer::update(uint32_t now, bool dit, bool dah) {
       break;
 
     case St::Mark:
-      latch(dit, dah);
+      latch(dit, dah, b && now - t0_ >= dit_ms_ * switch_pct_ / 100);
       if (now - t0_ >= markMs()) {
         t0_ += markMs();                     // schedule from the ideal time, no drift
         st_ = St::Gap;
@@ -44,11 +50,10 @@ bool Keyer::update(uint32_t now, bool dit, bool dah) {
       break;
 
     case St::Gap:
-      latch(dit, dah);
+      latch(dit, dah, b);                    // the gap is always past the switchpoint (at most 1 dit)
       if (now - t0_ >= dit_ms_) {
-        bool b = (mode_ == KeyerMode::IambicB);
-        bool d = dit || (b && dit_mem_);
-        bool h = dah || (b && dah_mem_);
+        bool d = dit || dit_mem_;
+        bool h = dah || dah_mem_;
         dit_mem_ = dah_mem_ = false;
         uint32_t at = t0_ + dit_ms_;
         if (d && h)  start(cur_ == El::Dit ? El::Dah : El::Dit, at);  // alternate
@@ -58,5 +63,7 @@ bool Keyer::update(uint32_t now, bool dit, bool dah) {
       }
       break;
   }
+  dit_was_ = dit;
+  dah_was_ = dah;
   return st_ == St::Mark;
 }
