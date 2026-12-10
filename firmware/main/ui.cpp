@@ -280,6 +280,15 @@ void onGesture(lv_event_t*) {
 void onTutorTap(lv_event_t*) { send("r"); }
 void onPace(lv_event_t*) { send(g_st.pace ? "a 0" : "a 1"); }
 void onSkip(lv_event_t*) { send("n"); }
+// A tap near the tutor's two buttons but not on one (between them, above, or out to the screen's edges)
+// counts as the nearer button: a near miss must not fall through to the page and ask for help instead.
+void onTutorBar(lv_event_t* e) {
+  lv_indev_t* indev = lv_indev_active();
+  lv_point_t pt = {0, 0};
+  if (indev) lv_indev_get_point(indev, &pt);
+  if (pt.x < kW / 2) onPace(e);
+  else onSkip(e);
+}
 void onMode(lv_event_t*) { send(g_st.mode == 'A' ? "m b" : g_st.mode == 'B' ? "m s" : "m a"); }
 void onSwap(lv_event_t*) { send("x"); }
 void onHint(lv_event_t*) { send(g_st.hint == 'B' ? "h w" : g_st.hint == 'W' ? "h o" : "h b"); }
@@ -484,6 +493,9 @@ void build(const char* version) {
   lv_obj_set_size(bar, LV_PCT(100), 50);
   lv_obj_set_flex_flow(bar, LV_FLEX_FLOW_ROW);
   lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_add_flag(bar, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_ext_click_area(bar, 16);  // down and out to the glass edges, and 16 px above the buttons
+  lv_obj_add_event_cb(bar, onTutorBar, LV_EVENT_CLICKED, nullptr);
   lv_obj_set_size(button(bar, "", onPace, nullptr, &g_paceLbl), 106, 48);
   lv_obj_set_size(button(bar, "Skip " LV_SYMBOL_NEXT, onSkip), 106, 48);
 
