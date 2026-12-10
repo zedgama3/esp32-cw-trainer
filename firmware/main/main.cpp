@@ -29,6 +29,8 @@
 //                 Hands off the paddle while it runs (about 40 s).
 //   o 1 | o 0     web mode on/off: output becomes one JSON object per line (for the
 //                 web page; see web/PROTOCOL.md). Not saved: a reset turns it off.
+//   i <0-60>      the watch: minutes without use before it turns itself off (0 = never).
+//                 Holding its PWR button turns it off at any time.
 //   ?             show settings
 
 #include <atomic>
@@ -41,9 +43,15 @@
 
 #include "driver/gpio.h"
 #include "driver/ledc.h"
+#include "driver/usb_serial_jtag.h"
 #include "driver/usb_serial_jtag_vfs.h"
 #include "esp_app_desc.h"
 #include "esp_err.h"
+#ifdef CONFIG_IDF_TARGET_ESP32S3
+#include "esp_adc/adc_cali.h"
+#include "esp_adc/adc_cali_scheme.h"
+#include "esp_adc/adc_oneshot.h"
+#endif
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -76,6 +84,7 @@ struct Settings {
   bool flink;      // sending uses the same Farnsworth as playback
   bool pace;       // tutor at your own pace: no timed hints
   char hint;       // screen only: rhythm under the tutor's letters, 'B' bars, 'W' words, 'O' off
+  uint8_t sleep;   // the watch: minutes without use before it turns off (0 = never)
 };
 
 uint8_t sendFarns(const Settings& s) { return s.flink ? s.farns : s.fsend; }
@@ -115,6 +124,8 @@ nvs_handle_t g_nvs;
 std::atomic<bool> g_buzzerTest{false};  // console -> keyer: run the buzzer test
 std::atomic<int> g_selfTestCmd{0};      // console -> keyer: 1 = start the self-test, 2 = stop
 std::atomic<bool> g_selfTestBusy{false};
+std::atomic<bool> g_dark{false};        // console -> keyer: the screen is dark, so a paddle press only wakes it
+std::atomic<uint32_t> g_activeMs{0};    // when the device was last used (paddle, playback, touch, command): the sleep timer
 
 // Self-test capture (keyer task only): decoded text goes here instead of to the console.
 bool g_stCapture = false;
@@ -224,6 +235,7 @@ void keyerTask(void*) {
   Settings cur = {};
   bool have = false, toneOn = false;
   bool lastDit = false, lastDah = false;  // contacts as last reported (after swap)
+  bool wakePress = false;                 // this press woke the screen: it keys nothing, until the paddle is let go
 
   // Self-test state
   static StPress stP[selftest::kMaxPress];
@@ -371,6 +383,13 @@ void keyerTask(void*) {
     bool r = ring.update(gpio_get_level((gpio_num_t)PIN_DAH) == 0, now);
     bool swap = cur.swap && stIdx < 0;     // the self-test drives the pins unswapped
     bool dit = swap ? r : t, dah = swap ? t : r;
+    if (g_dark && (dit || dah)) {
+      wakePress = true;
+      g_activeMs = now;
+    } else if (!dit && !dah) {
+      wakePress = false;
+    }
+    if (wakePress) dit = dah = false;
     // A side newly closed (a straight key only keys with the dit side).
     bool pressed = (dit && !lastDit) || (dah && !lastDah && keyer.mode() != KeyerMode::Straight);
 
@@ -388,12 +407,14 @@ void keyerTask(void*) {
       }
       lastDit = dit;
       lastDah = dah;
+      g_activeMs = now;
     }
 
     // Playback. The decoder sees silence, not our own sending. A new paddle press
     // stops it (break-in) and is keyed normally from this same tick; a side already
     // held when playback started counts only once it's let go and pressed again.
     if (player.busy()) {
+      g_activeMs = now;  // playing counts as use
       if (pressed) {
         player.stop();
         setTone(false, 'p', now);
@@ -433,7 +454,7 @@ void loadSettings() {
   ESP_ERROR_CHECK(err);
   ESP_ERROR_CHECK(nvs_open("cw", NVS_READWRITE, &g_nvs));
 
-  g_cfg = {DEFAULT_WPM, DEFAULT_FARNSWORTH, DEFAULT_PITCH_HZ, DEFAULT_MODE, false, true, DEFAULT_FARNSWORTH, true, false, 'B'};
+  g_cfg = {DEFAULT_WPM, DEFAULT_FARNSWORTH, DEFAULT_PITCH_HZ, DEFAULT_MODE, false, true, DEFAULT_FARNSWORTH, true, false, 'B', DEFAULT_SLEEP_MIN};
   uint8_t u8;
   uint16_t u16;
   int8_t i8;
@@ -448,12 +469,18 @@ void loadSettings() {
   if (nvs_get_u8(g_nvs, "pace", &u8) == ESP_OK) g_cfg.pace = u8;
   g_tutor.setOwnPace(g_cfg.pace);
   if (nvs_get_u8(g_nvs, "hint", &u8) == ESP_OK && (u8 == 'B' || u8 == 'W' || u8 == 'O')) g_cfg.hint = (char)u8;
+  if (nvs_get_u8(g_nvs, "sleep", &u8) == ESP_OK && u8 <= MAX_SLEEP_MIN) g_cfg.sleep = u8;
   if (nvs_get_u8(g_nvs, "tlevel", &u8) == ESP_OK) g_tutor.setLevel(u8);
   if (nvs_get_u8(g_nvs, "tgroup", &u8) == ESP_OK) g_tutor.setGroup(u8);
+  if (nvs_get_u8(g_nvs, "tadv", &u8) == ESP_OK) g_tutor.setAdvance(u8);
   uint8_t know[Tutor::kMaxLetters];
   size_t len = sizeof(know);
   if (nvs_get_blob(g_nvs, "tknow", know, &len) == ESP_OK)
     for (size_t i = 0; i < len; i++) g_tutor.setKnow((int)i, know[i]);
+  uint16_t hist[Tutor::kMaxLetters];
+  len = sizeof(hist);
+  if (nvs_get_blob(g_nvs, "thist", hist, &len) == ESP_OK)
+    for (size_t i = 0; i < len / sizeof(hist[0]); i++) g_tutor.setHistory((int)i, hist[i]);
 }
 
 void saveSettings() {
@@ -467,13 +494,105 @@ void saveSettings() {
   nvs_set_u8(g_nvs, "flink", g_cfg.flink);
   nvs_set_u8(g_nvs, "hint", (uint8_t)g_cfg.hint);
   nvs_set_u8(g_nvs, "pace", g_cfg.pace);
+  nvs_set_u8(g_nvs, "sleep", g_cfg.sleep);
   nvs_set_u8(g_nvs, "tlevel", (uint8_t)g_tutor.level());
   nvs_set_u8(g_nvs, "tgroup", (uint8_t)g_tutor.group());
+  nvs_set_u8(g_nvs, "tadv", (uint8_t)g_tutor.advance());
   uint8_t know[Tutor::kMaxLetters];
   for (int i = 0; i < Tutor::kMaxLetters; i++) know[i] = (uint8_t)g_tutor.know(i);
-  nvs_set_blob(g_nvs, "tknow", know, sizeof(know));  // how well each letter is known (hint delays)
+  nvs_set_blob(g_nvs, "tknow", know, sizeof(know));  // each letter's box (hint delays, how often it comes up)
+  uint16_t hist[Tutor::kMaxLetters];
+  for (int i = 0; i < Tutor::kMaxLetters; i++) hist[i] = g_tutor.history(i);
+  nvs_set_blob(g_nvs, "thist", hist, sizeof(hist));  // each letter's recent right/wrong record
   nvs_commit(g_nvs);
 }
+
+// ---------- battery (the watch) ----------
+// A third of the battery voltage reaches PIN_BAT_ADC. The percentage is read off a
+// typical Li-ion curve at a light load, so it is a rough guide. While USB charges the
+// cell the voltage (and so the percentage) reads higher than the cell really is, and
+// with no battery fitted the charger's own 4.2 V reads as full. Nothing tells the
+// firmware whether it is charging (the charger's STAT pin reaches no GPIO); the
+// most it can see is a computer on the USB port.
+#ifdef PIN_BAT_ADC
+adc_oneshot_unit_handle_t g_batAdc;
+adc_cali_handle_t g_batCali;
+adc_channel_t g_batChan;
+int g_batMv = 0;  // smoothed battery voltage; 0 = not read yet
+
+int batteryPercent(int mv) {
+  static const struct { int mv, pct; } curve[] = {
+    {4150, 100}, {4050, 90}, {3970, 80}, {3900, 70}, {3840, 60}, {3790, 50},
+    {3750, 40},  {3720, 30}, {3680, 20}, {3620, 10}, {3500, 5},  {3300, 0}};
+  const int n = sizeof(curve) / sizeof(curve[0]);
+  if (mv >= curve[0].mv) return 100;
+  for (int i = 1; i < n; i++) {
+    if (mv >= curve[i].mv)
+      return curve[i].pct + (mv - curve[i].mv) * (curve[i - 1].pct - curve[i].pct) / (curve[i - 1].mv - curve[i].mv);
+  }
+  return 0;
+}
+
+int batteryReadMv() {  // one reading, the average of 8 samples; 0 if the ADC fails
+  int sum = 0;
+  for (int i = 0; i < 8; i++) {
+    int raw = 0, mv = 0;
+    if (adc_oneshot_read(g_batAdc, g_batChan, &raw) != ESP_OK) return 0;
+    if (g_batCali) adc_cali_raw_to_voltage(g_batCali, raw, &mv);
+    else mv = raw * 3100 / 4095;  // no calibration data in the chip: nominal full scale at 12 dB
+    sum += mv;
+  }
+  return sum / 8 * BAT_DIVIDER;
+}
+
+void batteryInit() {
+  adc_unit_t unit;
+  ESP_ERROR_CHECK(adc_oneshot_io_to_channel(PIN_BAT_ADC, &unit, &g_batChan));
+  adc_oneshot_unit_init_cfg_t uc = {};
+  uc.unit_id = unit;
+  ESP_ERROR_CHECK(adc_oneshot_new_unit(&uc, &g_batAdc));
+  adc_oneshot_chan_cfg_t cc = {};
+  cc.atten = ADC_ATTEN_DB_12;
+  cc.bitwidth = ADC_BITWIDTH_DEFAULT;
+  ESP_ERROR_CHECK(adc_oneshot_config_channel(g_batAdc, g_batChan, &cc));
+  adc_cali_curve_fitting_config_t cal = {};
+  cal.unit_id = unit;
+  cal.chan = g_batChan;
+  cal.atten = ADC_ATTEN_DB_12;
+  cal.bitwidth = ADC_BITWIDTH_DEFAULT;
+  if (adc_cali_create_scheme_curve_fitting(&cal, &g_batCali) != ESP_OK) g_batCali = nullptr;
+  g_batMv = batteryReadMv();
+}
+
+// Console task: reads the voltage now and then and tells the screen when what it shows changes.
+void batteryUpdate(uint32_t now) {
+  static uint32_t at = 0;
+  static int shownPct = -1;
+  static bool shownUsb = false;
+  if (now - at < BAT_READ_MS && shownPct >= 0) return;
+  at = now;
+  int mv = batteryReadMv();
+  if (mv) g_batMv = g_batMv ? (g_batMv * 7 + mv) / 8 : mv;
+  if (!g_batMv) return;
+  int pct = batteryPercent(g_batMv);
+  bool usb = usb_serial_jtag_is_connected();
+  // A step of 1% either way is noise; the ends always show.
+  bool moved = shownPct < 0 || abs(pct - shownPct) >= 2 || ((pct == 0 || pct == 100) && pct != shownPct);
+  if (!moved && usb == shownUsb) return;
+  if (moved) shownPct = pct;
+  shownUsb = usb;
+  uiBattery(shownPct, usb);
+}
+
+void printBattery() {
+  if (!g_batMv) { outf("[battery: no reading]\n"); return; }
+  outf("[battery %d.%02d V, about %d%%%s]\n", g_batMv / 1000, g_batMv % 1000 / 10, batteryPercent(g_batMv),
+       usb_serial_jtag_is_connected() ? ", USB connected (reads high while charging)" : "");
+}
+#else
+void batteryInit() {}
+void batteryUpdate(uint32_t) {}
+#endif
 
 void printSettings() {
   if (g_web) {
@@ -492,12 +611,96 @@ void printSettings() {
   fw(send, sizeof(send), sendFarns(g_cfg));
   if (g_cfg.flink) snprintf(farns, sizeof(farns), "%s (hear+send)", hear);
   else snprintf(farns, sizeof(farns), "hear %s, send %s", hear, send);
+  char adv[40];
+  if (g_tutor.advance()) snprintf(adv, sizeof(adv), "new letter after %d of %d", g_tutor.advance() * 9 / 10, g_tutor.advance());
+  else snprintf(adv, sizeof(adv), "no new letters");
   outf("\n[%u WPM (dit %u ms), Farnsworth %s, %u Hz, %s, paddles %s, JSON %s, "
-         "tutor level %d (%.*s), groups of %d]\n",
+         "tutor level %d (%.*s), groups of %d, %s]\n",
          (unsigned)g_cfg.wpm, (unsigned)(1200 / g_cfg.wpm), farns, (unsigned)g_cfg.pitch, mode,
          g_cfg.swap ? "swapped" : "normal", g_cfg.json ? "on" : "off",
-         g_tutor.level(), g_tutor.level(), Tutor::kKochOrder, g_tutor.group());
+         g_tutor.level(), g_tutor.level(), Tutor::kKochOrder, g_tutor.group(), adv);
+#ifdef PIN_SYS_EN
+  if (g_cfg.sleep) outf("[turns off after %u min without use]\n", (unsigned)g_cfg.sleep);
+  else outf("[never turns itself off]\n");
+#endif
+#ifdef PIN_BAT_ADC
+  printBattery();
+#endif
 }
+
+// ---------- power (the watch): sleep timer and the PWR button ----------
+// Without use the screen goes dark, then the power latch is let go. On battery that
+// turns the board off (PWR turns it on again, a fresh boot). On USB the board can't
+// turn off (USB feeds the regulator directly): it stays dark until it's used again.
+#ifdef PIN_SYS_EN
+void powerInit() {
+  gpio_config_t io = {};
+  io.pin_bit_mask = 1ULL << PIN_PWR_BTN;
+  io.mode = GPIO_MODE_INPUT;
+  io.pull_up_en = GPIO_PULLUP_ENABLE;  // the board also pulls it up (10k)
+  gpio_config(&io);
+}
+
+void powerUpdate(uint32_t now) {
+  enum { Awake, Dark, Off };
+  static int st = Awake;
+  static uint32_t seen = 0;     // g_activeMs when the screen went dark: any change wakes it
+  static uint32_t touches = 0;
+  static bool btnWas = true;    // the press that turned the board on doesn't count: PWR must be let go first
+  static bool btnArmed = false;
+  static uint32_t btnAt = 0;
+
+  uint32_t t = uiTouches();
+  if (t != touches) {
+    touches = t;
+    g_activeMs = now;
+  }
+  bool btn = gpio_get_level((gpio_num_t)PIN_PWR_BTN) == 0;
+  bool held = false;            // PWR held long enough: turn off
+  if (btn && !btnWas) {
+    btnAt = now;
+    btnArmed = true;
+    g_activeMs = now;           // a press wakes a dark screen
+  }
+  if (!btn) btnArmed = false;
+  if (btnArmed && now - btnAt >= PWR_HOLD_MS) {
+    held = true;
+    btnArmed = false;
+  }
+  btnWas = btn;
+
+  uint32_t active = g_activeMs;
+  if (st != Awake && active != seen) {
+    if (st == Off) gpio_set_level((gpio_num_t)PIN_SYS_EN, 1);
+    uiScreen(true);
+    g_dark = false;
+    st = Awake;
+  }
+  int32_t idle = (int32_t)(now - active);  // the keyer task may have set it after `now` was read
+  if (idle < 0) idle = 0;
+  uint32_t limit = (uint32_t)g_cfg.sleep * 60000u;
+  uint32_t dark = limit / 2 < SCREEN_OFF_MS ? limit / 2 : SCREEN_OFF_MS;
+  if (st != Off && (held || (limit && (uint32_t)idle >= limit))) {
+    uiScreen(false);
+    g_dark = true;
+    saveSettings();
+    if (!g_web) outf("\nTurning off (%s). On USB power it stays on with the screen dark; any use wakes it.\n",
+                     held ? "PWR held" : "not used");
+    outFlush();
+    gpio_set_level((gpio_num_t)PIN_SYS_EN, 0);  // on battery the board is off once PWR is let go
+    seen = g_activeMs;
+    st = Off;
+  } else if (st == Awake && limit && (uint32_t)idle >= dark) {
+    uiScreen(false);
+    g_dark = true;
+    seen = active;
+    st = Dark;
+  }
+}
+#else
+void powerInit() {}
+void powerUpdate(uint32_t) {}
+#endif
 
 // ---------- tutor hooks (console task) ----------
 void tutorPrint(const char* s) { outs(s); }
@@ -617,6 +820,7 @@ void handleCommand(const char* line) {
     if (*p != ' ') { arg = (char)toupper((unsigned char)*p); break; }
   }
   uint32_t now = nowMs();
+  g_activeMs = now;
 
   switch (cmd) {
     case 'w':
@@ -715,12 +919,41 @@ void handleCommand(const char* line) {
       if (v < 1 || v > Tutor::kMaxGroup) { report("Group size must be 1-%d", Tutor::kMaxGroup); return; }
       g_tutor.setGroup((int)v);
       break;
+    case 'd':
+      if (!isdigit((unsigned char)(line[1] == ' ' ? line[2] : line[1])) || (v != 0 && (v < 10 || v > Tutor::kMaxAdvance))) {
+        report("d <10-%d> = first attempts looked at before the tutor adds a letter (9 in 10 right; more = slower), d 0 = never add", Tutor::kMaxAdvance);
+        return;
+      }
+      g_tutor.setAdvance((int)v);
+      break;
+    case 'i':
+#ifdef PIN_SYS_EN
+      if (!isdigit((unsigned char)(line[1] == ' ' ? line[2] : line[1])) || v < 0 || v > MAX_SLEEP_MIN) {
+        report("i <1-%d> = minutes without use before it turns off, i 0 = never", MAX_SLEEP_MIN);
+        return;
+      }
+      g_cfg.sleep = (uint8_t)v;
+      break;
+#else
+      report("This board has no sleep timer");
+      return;
+#endif
+    case 'b':
+#ifdef PIN_BAT_ADC
+      if (g_web) { report("battery %d.%02d V, about %d%%", g_batMv / 1000, g_batMv % 1000 / 10, batteryPercent(g_batMv)); return; }
+      outc('\n');
+      printBattery();
+      return;
+#else
+      report("This board can't read its battery");
+      return;
+#endif
     case '?': break;
     default:
       if (g_web) { report("unknown command"); return; }
       outf("\nCommands: w <wpm>, f <wpm> (Farnsworth), k <wpm>|= (sending Farnsworth, = links to f), p <hz>, m a|b|s, x (swap), j (JSON), h b|w|o (screen hints), t (buzzer test), z (self-test),\n"
-             "          e (tutor), r (hint, again = hear it), n (skip), q (quit tutor), a 1|0 (own pace), l <level>, g <group>,\n"
-             "          s <text> (play), o 1|0 (web mode), ?\n");
+             "          e (tutor), r (hint, again = hear it), n (skip), q (quit tutor), a 1|0 (own pace), l <level>, g <group>, d <n> (rounds before a new letter, 0 = never),\n"
+             "          s <text> (play), o 1|0 (web mode), i <min> (the watch: turn off when not used, 0 = never), b (the watch: battery), ?\n");
       return;
   }
   saveSettings();
@@ -754,6 +987,8 @@ void uiSync() {
   s.pace = g_cfg.pace;
   s.level = (uint8_t)g_tutor.level();
   s.group = (uint8_t)g_tutor.group();
+  s.advance = (uint8_t)g_tutor.advance();
+  s.sleep = g_cfg.sleep;
   if (memcmp(&s, &shown, sizeof(s)) != 0) {
     shown = s;
     uiState(s);
@@ -769,8 +1004,10 @@ void uiSync() {
   if (g_tutor.active()) {
     snprintf(u.target, sizeof(u.target), "%s", g_tutor.target());
     size_t n = 0;
-    for (int i = 0; i < g_tutor.sentCount() && n + 8 < sizeof(u.sent); i++)
-      n += (size_t)snprintf(u.sent + n, sizeof(u.sent) - n, i ? " %s" : "%s", g_tutor.sentText(i));
+    int first = g_tutor.sentCount() > 6 ? g_tutor.sentCount() - 6 : 0;  // the newest few: what fits on a line
+    for (int i = first; i < g_tutor.sentCount() && n + 8 < sizeof(u.sent); i++)
+      n += (size_t)snprintf(u.sent + n, sizeof(u.sent) - n, i > first ? " %s" : "%s", g_tutor.sentText(i));
+    u.hits = g_tutor.hits();
   }
   snprintf(u.note, sizeof(u.note), "%s", g_tutor.note());
   u.good = (uint8_t)g_tutor.recentGood();
@@ -853,6 +1090,8 @@ void consoleTask(void*) {
     char touch[16];
     while (uiReadCommand(touch, sizeof(touch))) handleCommand(touch);
     uiSync();
+    powerUpdate(nowMs());
+    batteryUpdate(nowMs());
 
     uint8_t buf[32];
     int got = usbRead(buf, sizeof(buf));
@@ -881,6 +1120,8 @@ extern "C" void app_main(void) {
   loadSettings();
   toneInit();
   uiInit(esp_app_get_description()->version);
+  powerInit();
+  batteryInit();
   bleInit(BLE_NAME);
 
   g_events = xQueueCreate(16, sizeof(Event));

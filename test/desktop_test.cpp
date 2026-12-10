@@ -364,9 +364,8 @@ static void tutorSend(Tutor& tu, const std::string& text, float gap, uint32_t& n
 // Answers the current target correctly, straight away (no hints), and moves to the next one.
 static void answerClean(Tutor& tu, uint32_t& now, float gap = 3.2f) {
   std::string t = tu.target();
-  tutorSend(tu, t, gap, now);
-  now += 1100; tu.update(now);      // judge
-  now += 2500; tu.update(now);      // next target
+  tutorSend(tu, t, gap, now);       // the check comes with the last letter
+  now += 1000; tu.update(now);      // next target
 }
 
 static void testTutor() {
@@ -387,10 +386,9 @@ static void testTutor() {
   CHECK(tu.phase() == Tutor::Phase::Playing, "playing");
   tu.onPlayDone(now);
   tutorSend(tu, "M", 3, now);
-  now += 1100; tu.update(now);
-  CHECK(tu.lastOk(), "intro answered");
+  CHECK(tu.phase() == Tutor::Phase::Result && tu.lastOk(), "the check comes the moment the letter is sent");
   CHECK(tu.know(1) == 0, "right after hearing it doesn't count as knowing it (know %d)", tu.know(1));
-  now += 1300; tu.update(now);
+  now += 1000; tu.update(now);
 
   // Second time: shown only. Nothing sent -> rhythm after 3 s, sound 3 s after that, never the other way round.
   g_played.clear();
@@ -416,9 +414,8 @@ static void testTutor() {
   }
   CHECK(plays == 3, "played 3 times in all, then quiet (got %d)", plays);
   tutorSend(tu, "M", 3, now);
-  now += 1100; tu.update(now);
   CHECK(tu.lastOk() && tu.know(1) == 0, "right after the sound: not counted as known");
-  now += 1300; tu.update(now);
+  now += 1000; tu.update(now);
 
   // Third time alone, answered straight away: that counts.
   g_played.clear();
@@ -427,28 +424,28 @@ static void testTutor() {
   CHECK(strlen(tu.target()) == 2, "then pairs (got %s)", tu.target());
   CHECK(g_played.empty(), "pairs are not played");
 
-  // Run-together: send the right elements as one letter.
+  // Nothing is ever marked wrong: a wrong letter just sits there, however long you wait.
   std::string target = tu.target();
   g_tout.clear();
-  std::string merged = std::string(pat(target[0])) + pat(target[1]);
-  const char* mt = morseToText(merged.c_str());
-  tu.onChar(mt ? mt : "*", merged.c_str(), -1, now);
-  now += 3100; tu.update(now);
-  printf("  run-together feedback: %s", g_tout.substr(g_tout.find("X")).c_str());
-  CHECK(g_tout.find("ran together") != std::string::npos, "says letters ran together");
-  CHECK(g_tout.find("Try again") != std::string::npos, "retry");
-  now += 1300; tu.update(now);
-  CHECK(std::string(tu.target()) == target, "same target again");
-  CHECK(tu.hintShown() && g_played.empty(), "the retry shows the rhythm straight away, without playing it");
+  tutorSend(tu, "R", 3, now);
+  for (int i = 0; i < 60; i++) { now += 1000; tu.update(now); }
+  CHECK(tu.phase() == Tutor::Phase::Listening && tu.sentCount() == 1, "a wrong letter: still listening a minute later");
+  CHECK(g_played.empty() && g_tout.find("X ") == std::string::npos && g_tout.find("Try again") == std::string::npos,
+        "no sound and no 'wrong' message");
+  // Then the group, sent right: the check, at once. Right, but not first go.
+  tutorSend(tu, target, 3, now);
+  CHECK(tu.phase() == Tutor::Phase::Result && tu.lastOk(), "the group after a wrong letter: check");
+  CHECK(tu.recentTotal() == 1 && tu.recentGood() == 0, "counted, but not as right first go");
+  now += 1000; tu.update(now);
 
-  // Short gap: correct but warned.
+  // Short gap: correct, with a note.
   g_tout.clear();
+  target = tu.target();
   tutorSend(tu, target, 2.0f, now);
-  now += 1100; tu.update(now);
   printf("  short-gap feedback: %s", g_tout.substr(g_tout.find("OK")).c_str());
   CHECK(g_tout.find("Correct") != std::string::npos && g_tout.find("short, aim for 3") != std::string::npos,
         "correct with short-gap note");
-  now += 1300; tu.update(now);
+  now += 1000; tu.update(now);
 
   // The better you know the letters, the later the rhythm appears.
   for (int i = 0; i < 4; i++) answerClean(tu, now);
@@ -461,25 +458,22 @@ static void testTutor() {
   CHECK(tu.hintShown() && g_played.empty(), "rhythm by the longest delay, still no sound");
   // A hinted answer is right but doesn't count towards the next letter.
   g_tout.clear();
+  int goodBefore = tu.recentGood();
   answerClean(tu, now);
-  CHECK(g_tout.find("Correct") != std::string::npos, "hinted answer is still correct");
+  CHECK(g_tout.find("Correct") != std::string::npos && tu.recentGood() == goodBefore, "hinted answer is correct, not counted");
 
-  // Ten right with no help -> level up to 3 (R), which is played because it's new.
+  // Nine of ten right first go with no help -> level up to 3 (R), which is played because it's new.
   g_tout.clear();
   g_played.clear();
   for (int i = 0; i < 12 && tu.level() == 2; i++) answerClean(tu, now);
   CHECK(tu.level() == 3, "level up (level %d)", tu.level());
   CHECK(g_tout.find("without hints") != std::string::npos, "score counts unhinted answers");
   CHECK(g_tout.find("New letter: R  di-dah-dit") != std::string::npos, "intro R");
-  CHECK(g_played == "R", "R played because it's new");
-
-  // Wrong letter feedback.
-  g_tout.clear();
-  tu.onPlayDone(now);
-  tutorSend(tu, "K", 3, now);
-  now += 1100; tu.update(now);
-  printf("  wrong-letter feedback: %s", g_tout.substr(g_tout.find("X")).c_str());
-  CHECK(g_tout.find("wanted R (di-dah-dit), sent K (dah-di-dah)") != std::string::npos, "wrong letter detail");
+  now += 2000; tu.update(now);
+  CHECK(g_played == "R" && tu.phase() == Tutor::Phase::Playing, "R played because it's new");
+  // Keying over the example is fine: it doesn't make you wait for it.
+  tutorSend(tu, "R", 3, now);
+  CHECK(tu.phase() == Tutor::Phase::Result && tu.lastOk(), "keyed over the example: taken");
 
   // A restart doesn't replay a letter you already know; it does for one you don't.
   Tutor t2;
@@ -493,7 +487,7 @@ static void testTutor() {
   t2.start(0);
   CHECK(g_played == "R", "unknown newest letter: played at start");
 
-  // A miss never moves on: the same letters come back, easier each time.
+  // Every letter of the group, but not as the group: a check too, then the same group once more.
   Tutor t3;
   t3.begin(tPrint, tPlay, 99);
   t3.setLevel(3);
@@ -501,47 +495,42 @@ static void testTutor() {
   for (int i = 0; i < 3; i++) t3.setKnow(i, 3);
   now = 0;
   t3.start(now);
-  // Find a pair of two different letters, so "wrong" is easy to send.
   while (t3.target()[0] == t3.target()[1]) t3.skip(now);
   std::string pair = t3.target();
-  std::string wrong = pair;
-  wrong[1] = pair[1] == 'K' ? 'M' : 'K';   // second letter wrong
-  auto miss = [&]() {
-    if (t3.phase() == Tutor::Phase::Playing) t3.onPlayDone(now);
-    tutorSend(t3, wrong, 3, now);
-    now += 1100; t3.update(now);
-    CHECK(!t3.lastOk(), "miss");
-    g_played.clear();
-    now += 1300; t3.update(now);
-  };
+  std::string swapped = {pair[1], pair[0]};
   g_tout.clear();
-  miss();
-  CHECK(std::string(t3.target()) == pair && t3.hintShown() && g_played.empty(), "1st miss: same pair, rhythm shown, not played");
-  miss();
-  CHECK(std::string(t3.target()) == pair && g_played == pair, "2nd miss: same pair, played too");
-  miss();
-  CHECK(std::string(t3.target()) == std::string(1, pair[1]) && g_played == std::string(1, pair[1]),
-        "3rd miss: just the letter that was wrong, played (got %s)", t3.target());
-  CHECK(g_tout.find("Moving on") == std::string::npos, "never moves on after a miss");
-  // Still wrong on the single letter: it stays.
-  t3.onPlayDone(now);
-  tutorSend(t3, std::string(1, wrong[1]), 3, now);
-  now += 1100; t3.update(now);
-  now += 1300; t3.update(now);
-  CHECK(std::string(t3.target()) == std::string(1, pair[1]), "single letter stays until it's right");
-  // Right: back to the pair, with the rhythm shown.
-  if (t3.phase() == Tutor::Phase::Playing) t3.onPlayDone(now);
   g_played.clear();
   tutorSend(t3, std::string(1, pair[1]), 3, now);
-  now += 1100; t3.update(now);
-  now += 1300; t3.update(now);
-  CHECK(std::string(t3.target()) == pair && t3.hintShown() && g_played.empty(), "then back to the pair (got %s)", t3.target());
-  CHECK(t3.know(Tutor::kKochOrder[0] == pair[0] ? 0 : (int)(strchr(Tutor::kKochOrder, pair[0]) - Tutor::kKochOrder)) == 3,
-        "the letter you got right each time keeps its score");
-  // Right: a new target at last.
+  CHECK(t3.hits() == 2, "the second letter sent first: it lights up (hits %d)", t3.hits());
+  tutorSend(t3, std::string(1, pair[0]), 3, now);
+  CHECK(t3.hits() == 3 && t3.phase() == Tutor::Phase::Listening, "both letters, wrong order: still listening");
+  now += 700; t3.update(now);
+  CHECK(t3.phase() == Tutor::Phase::Result && !t3.lastOk(), "a second of silence: the smaller check");
+  CHECK(g_tout.find("All the letters") != std::string::npos, "says so on serial");
+  // Keying during that pause goes straight to the same group.
+  now += 50;
   tutorSend(t3, pair, 3, now);
-  now += 1100; t3.update(now);
-  CHECK(t3.lastOk(), "pair right");
+  CHECK(std::string(t3.target()) == pair && t3.lastOk(), "same group, sent right during the pause: the full check");
+  now += 1000; t3.update(now);
+  // Wrong then right in one go: the last letters are the answer, no waiting in between.
+  while (t3.target()[0] == t3.target()[1]) t3.skip(now);
+  pair = t3.target();
+  swapped = {pair[1], pair[0]};
+  int total = t3.recentTotal(), good = t3.recentGood();
+  tutorSend(t3, swapped + pair, 3, now);
+  CHECK(t3.lastOk() && t3.recentTotal() == total + 1 && t3.recentGood() == good, "wrong then right: the check, not counted as first go");
+  now += 1000; t3.update(now);
+  // Having trouble: after three groups' worth of letters the rhythm appears. Never the sound.
+  for (int i = 0; i < 5; i++) tutorSend(t3, "S", 3, now);
+  CHECK(!t3.hintShown(), "five stray letters: no rhythm yet");
+  tutorSend(t3, "S", 3, now);
+  CHECK(t3.hintShown(), "six: the rhythm appears");
+  for (int i = 0; i < 60; i++) { now += 1000; t3.update(now); }
+  CHECK(g_played.empty() && t3.phase() == Tutor::Phase::Listening, "and nothing is played, however long you wait");
+  for (int i = 0; i < 20; i++) tutorSend(t3, "S", 3, now);
+  tutorSend(t3, t3.target(), 3, now);
+  CHECK(t3.lastOk(), "the group after a long run of strays: still the check");
+  CHECK(g_tout.find("X ") == std::string::npos && g_tout.find("Try again") == std::string::npos, "nothing was ever called wrong");
 
   // Your own pace: nothing on a timer; help only when asked for.
   Tutor t4;
@@ -570,19 +559,108 @@ static void testTutor() {
   now += 1100; t4.update(now);
   CHECK(t4.lastOk(), "right after help");
   now += 1300; t4.update(now);
-  // Letters run together are still judged (all the dits and dahs are in), not left waiting.
-  tgt = t4.target();
-  std::string all = std::string(pat(tgt[0])) + pat(tgt[1]);
-  t4.onChar("*", all.c_str(), -1, now);
-  now += 1100; t4.update(now);
-  CHECK(t4.phase() == Tutor::Phase::Result && !t4.lastOk(), "own pace: run-together letters are judged");
-  // Timed mode judges a half-sent answer after 3 s, as before.
-  t4.setOwnPace(false);
-  now += 1300; t4.update(now);
-  if (t4.phase() == Tutor::Phase::Playing) t4.onPlayDone(now);
-  tutorSend(t4, std::string(1, t4.target()[0]), 3, now);
-  now += 3100; t4.update(now);
-  CHECK(t4.phase() == Tutor::Phase::Result, "timed: a half-sent answer is judged after 3 s");
+  // Spaced repetition: a letter you get wrong comes back often, one you get right at longer gaps.
+  Tutor t8;
+  t8.begin(tPrint, tPlay, 4242);
+  t8.setLevel(6);
+  t8.setGroup(2);
+  t8.setAdvance(0);
+  for (int i = 0; i < 6; i++) t8.setKnow(i, 3);
+  now += 5000;
+  t8.start(now);
+  int seen[6] = {0}, rSeen = 0, repeats = 0;
+  std::string prev;
+  auto round8 = [&](bool missR) {
+    std::string g = t8.target();
+    for (char c : g) seen[strchr(Tutor::kKochOrder, c) - Tutor::kKochOrder]++;
+    for (char c : g) if (c != 'R' && prev.find(c) != std::string::npos) repeats++;
+    prev = g;
+    if (missR && g.find('R') != std::string::npos) {
+      std::string wrongR = g;
+      wrongR[g.find('R')] = 'S';
+      tutorSend(t8, wrongR + g, 3, now);
+    } else {
+      tutorSend(t8, g, 3, now);
+    }
+    now += 1000; t8.update(now);
+  };
+  for (int i = 0; i < 40; i++) round8(true);
+  rSeen = seen[2];
+  int others = 0;
+  for (int i = 0; i < 6; i++) if (i != 2 && seen[i] > others) others = seen[i];
+  printf("  40 rounds missing R: seen K %d M %d R %d S %d U %d A %d\n", seen[0], seen[1], seen[2], seen[3], seen[4], seen[5]);
+  CHECK(rSeen > others && rSeen >= 15, "the letter going wrong comes up most (R %d, next %d)", rSeen, others);
+  CHECK(t8.weak(2) && t8.know(2) <= 1, "and is marked as needing work (know %d)", t8.know(2));
+  CHECK(repeats == 0, "a letter sent right doesn't come straight back (%d did)", repeats);
+  for (int i = 0; i < 6; i++) CHECK(seen[i] >= 4, "every letter still comes round (letter %d: %d)", i, seen[i]);
+  for (int i = 0; i < 6; i++) seen[i] = 0;
+  for (int i = 0; i < 30; i++) round8(false);   // R right from now on
+  for (int i = 0; i < 6; i++) seen[i] = 0;
+  for (int i = 0; i < 40; i++) round8(false);
+  printf("  40 rounds all right:  seen K %d M %d R %d S %d U %d A %d\n", seen[0], seen[1], seen[2], seen[3], seen[4], seen[5]);
+  CHECK(!t8.weak(2) && seen[2] < rSeen, "once R goes right its gaps grow (was %d, now %d)", rSeen, seen[2]);
+
+  // A letter still wrong 3 in 10 holds back the next letter.
+  Tutor t9;
+  t9.begin(tPrint, tPlay, 77);
+  t9.setLevel(3);
+  t9.setGroup(2);
+  for (int i = 0; i < 3; i++) t9.setKnow(i, 2);
+  for (int i = 0; i < 3; i++) t9.setHistory(i, 0x7);
+  CHECK(t9.weak(0), "three wrong of the last ten: needs work");
+  t9.start(now);
+  for (int i = 0; i < 10; i++) answerClean(t9, now);
+  CHECK(t9.level() == 3, "ten right, but a letter still needs work: no new letter yet");
+  for (int i = 0; i < 40 && t9.level() == 3; i++) answerClean(t9, now);
+  CHECK(t9.level() == 4 && !t9.weak(0) && !t9.weak(1) && !t9.weak(2), "added once every letter's record is clean again");
+
+  // Stuck on a pair with one letter never sent: drop to that letter, then the pair again.
+  Tutor t10;
+  t10.begin(tPrint, tPlay, 31);
+  t10.setLevel(3);
+  t10.setGroup(2);
+  for (int i = 0; i < 3; i++) t10.setKnow(i, 2);
+  t10.start(now);
+  while (t10.target()[0] == t10.target()[1]) t10.skip(now);
+  pair = t10.target();
+  g_played.clear();
+  for (int i = 0; i < 3; i++) tutorSend(t10, std::string(1, pair[0]) + "S", 3, now);
+  CHECK(std::string(t10.target()) == std::string(1, pair[1]) && t10.hintShown() && g_played.empty(),
+        "one letter never sent: just that letter, rhythm shown, not played (got %s)", t10.target());
+  CHECK(t10.phase() == Tutor::Phase::Listening && t10.sentCount() == 0, "and it's ready for it");
+  tutorSend(t10, std::string(1, pair[1]), 3, now);
+  CHECK(t10.lastOk(), "the single letter: check");
+  now += 1000; t10.update(now);
+  CHECK(std::string(t10.target()) == pair && t10.hintShown(), "then the pair again (got %s)", t10.target());
+  tutorSend(t10, pair, 3, now);
+  now += 1000; t10.update(now);
+  CHECK(t10.lastOk() && t10.recentTotal() == 1 && t10.recentGood() == 0, "the pair, right: moves on, counted once, not as first go");
+  // All its letters sent but never as the group: it stays a group (the rhythm appears).
+  while (t10.target()[0] == t10.target()[1]) t10.skip(now);
+  pair = t10.target();
+  for (int i = 0; i < 3; i++) { tutorSend(t10, std::string(1, pair[1]) + "S", 3, now); tutorSend(t10, std::string(1, pair[0]), 3, now); if (t10.phase() != Tutor::Phase::Listening) break; }
+  CHECK(std::string(t10.target()) == pair, "both letters sent: stays the pair");
+
+  // A longer run before a letter is added (setAdvance), and never.
+  Tutor t5;
+  t5.begin(tPrint, tPlay, 6);
+  for (int i = 0; i < 2; i++) t5.setKnow(i, 1);
+  t5.setAdvance(20);
+  now += 5000;
+  t5.start(now);
+  for (int i = 0; i < 19; i++) answerClean(t5, now);
+  CHECK(t5.level() == 2 && t5.recentTotal() == 19, "advance 20: 19 right, no new letter yet (level %d, %d counted)", t5.level(), t5.recentTotal());
+  answerClean(t5, now);
+  CHECK(t5.level() == 3, "advance 20: new letter after 20 (level %d)", t5.level());
+  Tutor t6;
+  t6.begin(tPrint, tPlay, 7);
+  for (int i = 0; i < 2; i++) t6.setKnow(i, 1);
+  t6.setAdvance(0);
+  t6.start(now);
+  for (int i = 0; i < 60; i++) answerClean(t6, now);
+  CHECK(t6.level() == 2 && t6.recentTotal() == 10, "advance 0: no letter added (level %d)", t6.level());
+  t6.setAdvance(5);
+  CHECK(t6.advance() == 10 && t6.recentTotal() == 0, "advance is at least 10; changing it restarts the count");
 }
 
 // ---------- self-test scripts ----------

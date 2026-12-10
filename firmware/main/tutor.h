@@ -7,24 +7,33 @@
 // Tutor. Plain C++.
 //
 // Letters are introduced in Koch order, two to start. Each round the tutor shows
-// a target (letters), listens while you send it, and scores the letters and the
-// gaps between them. Help fades as you learn:
+// a target (letters) and listens while you send it. Nothing is ever marked wrong:
+//   - It keeps listening. The moment the last letters you sent are the group, that
+//     is the check and a new group follows, however many tries came before.
+//   - Every letter of the group sent, but with extras or out of order (hits()):
+//     after a second of silence that is a check too, and the same group comes back.
+//   - Stuck on a group (three groups' worth of letters, no match) with a letter of
+//     it never sent: the tutor drops to that one letter, then brings the group back.
 //   - A new letter is played for you (the ESP32 sends it as Morse) the first time
 //     it comes up, with its rhythm shown. It then comes up alone a few times.
 //   - After that nothing is played or hinted at first. If you send nothing, the
 //     rhythm (the hint) appears after a delay, and later still the sound. The
 //     delay grows with how well you know the weakest letter in the group
-//     (know(), 0..5: up when right with no help, down when wrong or played).
-//   - At your own pace (setOwnPace) nothing is timed: help comes only when asked
-//     for (help()) or after a miss, and a half-sent answer waits for you.
-//   - Groups of `group` letters are picked from the letters learned so far (the
-//     newest letter comes up more often).
-//   - 9 of the last 10 first attempts right with no help -> the next letter is added.
-//   - A miss never moves on to something else. The same letters come back, easier
-//     each time: with the rhythm shown, then also played; a group missed three
-//     times drops to the one letter that went wrong, then returns to the group.
+//     (know(), 0..5: up when right first go with no help, down when played).
+//     Once you have sent anything for a group it is never played unless you ask
+//     (help()); the rhythm appears by itself after a few groups' worth of letters.
+//   - At your own pace (setOwnPace) nothing is timed at all.
+//   - Which letters come up is spaced repetition (Leitner boxes, counted in rounds):
+//     each letter has a box, know() 0..5. Right first go with no help -> up a box,
+//     and it comes back after a longer gap (2, 3, 5, 8, 12, 18 rounds). Wrong first
+//     go, or it had to be played -> down two boxes and back next round. A letter
+//     wrong 3 or more of its last 10 times (history()) is held in the low boxes
+//     until that record improves. Each round takes the letters most overdue.
+//   - 9 in 10 of the last `advance` groups right first go with no help -> the next
+//     letter is added, unless a letter is still wrong 3 in 10 (setAdvance: 10 by default, more = longer on what you know,
+//     0 = never by itself).
 // Spacing: a gap between letters should be about 3 dits. Under sqrt(3) dits the
-// decoder merges the letters; under 2.5 dits the tutor warns that it's short.
+// decoder merges the letters; under 2.5 dits the tutor notes that it's short.
 class Tutor {
  public:
   typedef void (*PrintFn)(const char* s);
@@ -48,6 +57,11 @@ class Tutor {
   // false (default): hints and the sound come on a timer when you send nothing.
   // true: your own pace. Nothing is timed; help comes only from help() or after a miss.
   void setOwnPace(bool on) { own_pace_ = on; }
+  // How many recent first attempts are looked at before a letter is added (9 in 10 must be
+  // right with no help). 0 = letters are never added by the tutor. Other values: 10..kMaxAdvance.
+  static const int kMaxAdvance = 50;
+  void setAdvance(int n);
+  int advance() const { return advance_; }
   bool ownPace() const { return own_pace_; }
   void skip(uint32_t now_ms);
 
@@ -62,6 +76,10 @@ class Tutor {
   static const int kMaxLetters = 48;
   int know(int i) const;
   void setKnow(int i, int v);
+  // Each letter's last first-go results, newest in bit 0 (1 = wrong). Kept by the caller too.
+  uint16_t history(int i) const { return i >= 0 && i < kMaxLetters ? hist_[i] : 0; }
+  void setHistory(int i, uint16_t v) { if (i >= 0 && i < kMaxLetters) hist_[i] = v; }
+  bool weak(int i) const;          // wrong 3 or more of its last 10
 
   // What a screen needs to draw the round (the serial text is unchanged).
   enum class Phase : uint8_t { Off, Playing, Listening, Result };
@@ -69,8 +87,9 @@ class Tutor {
   const char* target() const { return target_; }      // letters to send back
   int sentCount() const { return sent_n_; }
   const char* sentText(int i) const { return sent_[i].text; }
-  bool lastOk() const { return last_ok_; }             // Result: the round was right
-  const char* note() const { return note_; }           // short message for the round ("Try again", ...)
+  bool lastOk() const { return last_ok_; }             // Result: sent as the group (false: all its letters, so once more)
+  uint8_t hits() const { return hits_; }               // bit i: letter i of the target has been sent this attempt
+  const char* note() const { return note_; }           // short message for the round ("Send it", "Once more", ...)
   bool hintShown() const { return hint_; }             // the rhythm is being shown for this attempt
   int recentGood() const;
   int recentTotal() const { return res_n_; }
@@ -80,19 +99,20 @@ class Tutor {
   enum class St : uint8_t { Off, Playing, Listening, Pause };
   struct Sent { char text[6]; char pat[10]; float gap; };
   static const int kMaxSent = 12;
-  static const int kWindow = 10;
 
   void printf_(const char* fmt, ...);
   uint32_t rand_();
   void introduce();
   void nextTarget(uint32_t now);
   static int indexOf(char c);
-  int targetElements() const;
-  int sentElements() const;
+  bool allHit() const;
+  void recordLetters(bool full);
+  void countRound(bool clean);
   void beginAttempt(uint32_t now, bool hint_now, bool sound_now, const char* note);
   void playSound();
   void printHint();
-  void judge(uint32_t now);
+  void check(uint32_t now, bool full);
+  void afterPause(uint32_t now);
 
   PrintFn print_ = nullptr;
   PlayFn play_ = nullptr;
@@ -105,24 +125,28 @@ class Tutor {
   int n_ = 0;
   bool is_intro_ = false;
   int intro_left_ = 0;
-  int fails_ = 0;
 
   Sent sent_[kMaxSent];
   int sent_n_ = 0;
+  int chars_ = 0;                      // letters sent since this target came up
+  int attempt_chars_ = 0;              // ...and since it was last shown or cleared
+  uint8_t hits_ = 0;
+  uint8_t first_ok_ = 0;               // bit i: letter i was right first go, before any help
   uint32_t listen_t_ = 0, last_t_ = 0, pause_until_ = 0;
   uint32_t hint_delay_ = 0;
   bool hint_ = false;
   int sounds_ = 0;
   bool first_try_ = true, intro_sound_ = false;
-  enum class Next : uint8_t { Target, Retry, Drill, Regroup };  // what follows the pause after a result
-  Next next_ = Next::Target;
   bool own_pace_ = false;
-  bool drill_ = false;                 // practising one letter of a missed group
-  char drill_c_ = 0;
+  bool drill_ = false;                 // on one letter of a group that wasn't coming; the group returns after it
   char group_save_[kMaxGroup + 1] = {0};
   uint8_t know_[kMaxLetters] = {0};
+  uint16_t hist_[kMaxLetters] = {0};
+  uint32_t due_[kMaxLetters] = {0};    // round each letter is next wanted in
+  uint32_t round_ = 0;
 
-  bool res_[kWindow] = {false};
+  int advance_ = 10;
+  bool res_[kMaxAdvance] = {false};
   int res_n_ = 0, res_i_ = 0;
 
   void setNote(const char* s);

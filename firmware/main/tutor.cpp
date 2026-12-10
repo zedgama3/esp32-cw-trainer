@@ -11,15 +11,18 @@
 const char Tutor::kKochOrder[] = "KMRSUAPTLOWI.NJEF0Y,VG5/Q9ZH38B?427C1D6X";
 
 namespace {
-const uint32_t kQuietDoneMs = 1000;   // after enough letters, this much silence ends the attempt
-const uint32_t kQuietWaitMs = 3000;   // ...or this much if fewer letters than the target
+const uint32_t kQuietDoneMs = 1000;   // all the letters sent but not as the group: this much silence, then "once more"
 const uint32_t kHintBaseMs = 3000;    // your turn, nothing sent: the rhythm is shown after this long...
 const uint32_t kHintStepMs = 1500;    // ...plus this much per point of how well you know the letter (0..kKnowMax)
 const uint32_t kSoundAfterHintMs = 3000;  // still nothing this long after the rhythm appeared: it is played
 const uint32_t kSoundAgainMs = 8000;  // ...and again this often
 const int kMaxSounds = 3;             // per attempt, then it waits quietly
 const int kKnowMax = 5;
-const uint32_t kPauseMs = 1200;       // between rounds
+const uint32_t kPauseMs = 900;        // the check stays up this long before the next group
+const uint32_t kPartPauseMs = 700;    // ...and this long before the same group comes back (keying cuts it short)
+const int kStruggle = 3;              // this many times the group's length sent with no match: the rhythm appears
+const uint8_t kGapRounds[kKnowMax + 1] = {2, 3, 5, 8, 12, 18};  // rounds until a letter right first go comes back, by box
+const int kWeakWrong = 3;             // wrong this many of the last 10: held in the low boxes
 const float kShortGap = 2.5f;         // dits; below this a letter gap is "short"
 const int kIntroCount = 3;            // times a new letter comes up alone (played for you the first time only)
 
@@ -82,6 +85,15 @@ void Tutor::setLevel(int n) {
   res_n_ = res_i_ = 0;
 }
 
+void Tutor::setAdvance(int n) {
+  if (n != 0 && n < 10) n = 10;
+  if (n > kMaxAdvance) n = kMaxAdvance;
+  if (n == advance_) return;
+  advance_ = n;
+  res_n_ = res_i_ = 0;  // the count starts again
+  rev_++;
+}
+
 void Tutor::setGroup(int g) {
   if (g < 1) g = 1;
   if (g > kMaxGroup) g = kMaxGroup;
@@ -93,6 +105,12 @@ int Tutor::know(int i) const { return i >= 0 && i < kMaxLetters ? know_[i] : 0; 
 void Tutor::setKnow(int i, int v) {
   if (i < 0 || i >= kMaxLetters) return;
   know_[i] = (uint8_t)(v < 0 ? 0 : v > kKnowMax ? kKnowMax : v);
+}
+
+bool Tutor::weak(int i) const {
+  int wrong = 0;
+  for (uint16_t h = history(i) & 0x3FF; h; h >>= 1) wrong += h & 1;
+  return wrong >= kWeakWrong;
 }
 
 int Tutor::indexOf(char c) {
@@ -114,6 +132,9 @@ void Tutor::start(uint32_t now) {
   }
   intro_left_ = 0;
   if (know_[level_ - 1] == 0) introduce();  // a letter you haven't got right yet starts with its sound
+  // Where each letter starts in the rotation: the ones you know least come up first.
+  round_ = 0;
+  for (int i = 0; i < level_; i++) due_[i] = rand_() % (uint32_t)(kGapRounds[know(i)] + 1);
   res_n_ = res_i_ = 0;
   nextTarget(now);
 }
@@ -134,8 +155,6 @@ void Tutor::introduce() {
 }
 
 void Tutor::nextTarget(uint32_t now) {
-  fails_ = 0;
-  next_ = Next::Target;
   drill_ = false;
   char newest = kKochOrder[level_ - 1];
   if (intro_left_ > 0) {
@@ -145,13 +164,50 @@ void Tutor::nextTarget(uint32_t now) {
     n_ = 1;
   } else {
     is_intro_ = false;
+    // The letters most overdue (a little shuffled), each once while there are enough to go round.
     n_ = group_;
+    bool used[kMaxLetters] = {false};
+    int left = level_;
+    // Never the same letter two rounds running, right or wrong, while there are others to use.
+    int prev_n = 0;
+    bool prev[kMaxLetters] = {false};
+    for (int i = 0; target_[i]; i++) {
+      int k = indexOf(target_[i]);
+      if (k >= 0 && k < level_ && !prev[k]) { prev[k] = true; prev_n++; }
+    }
+    if (level_ - prev_n >= n_) {
+      for (int k = 0; k < level_; k++) used[k] = prev[k];
+      left -= prev_n;
+    }
     for (int i = 0; i < n_; i++) {
-      target_[i] = (rand_() % 10 < 4) ? newest : kKochOrder[rand_() % (uint32_t)level_];
+      if (left == 0) {
+        memset(used, 0, sizeof(used));
+        left = level_;
+      }
+      int best = 0;
+      int32_t best_score = INT32_MAX;
+      for (int k = 0; k < level_; k++) {
+        if (used[k]) continue;
+        int32_t score = (int32_t)(due_[k] - round_) + (int32_t)(rand_() % 3);
+        if (score < best_score) { best_score = score; best = k; }
+      }
+      used[best] = true;
+      left--;
+      due_[best] = round_ + 2;  // until its result says otherwise (a skipped round, say)
+      target_[i] = kKochOrder[best];
+    }
+    for (int i = n_ - 1; i > 0; i--) {  // the order within the group is random
+      int j = (int)(rand_() % (uint32_t)(i + 1));
+      char t = target_[i];
+      target_[i] = target_[j];
+      target_[j] = t;
     }
   }
   target_[n_] = 0;
+  round_++;
+  first_ok_ = 0;
   first_try_ = true;
+  chars_ = 0;
   bool first_sight = intro_sound_;
   intro_sound_ = false;
   beginAttempt(now, first_sight, first_sight, first_sight ? "New letter" : "Send it");
@@ -179,6 +235,8 @@ void Tutor::beginAttempt(uint32_t now, bool hint_now, bool sound_now, const char
   hint_ = hint_now;
   sounds_ = 0;
   sent_n_ = 0;
+  hits_ = 0;
+  attempt_chars_ = 0;
   listen_t_ = now;
 
   printf_("\nSend:");
@@ -206,6 +264,8 @@ void Tutor::playSound() {
 void Tutor::help(uint32_t now) {
   if (st_ != St::Listening) return;
   sent_n_ = 0;
+  hits_ = 0;
+  attempt_chars_ = 0;
   listen_t_ = now;
   if (!hint_) {
     hint_ = true;
@@ -217,24 +277,6 @@ void Tutor::help(uint32_t now) {
   playSound();
 }
 
-// Dits and dahs in the target, and in what has been sent so far.
-int Tutor::targetElements() const {
-  int n = 0;
-  for (int i = 0; i < n_; i++) {
-    size_t used;
-    char s[2] = {target_[i], 0};
-    const char* p = morseFromText(s, &used);
-    if (p) n += (int)strlen(p);
-  }
-  return n;
-}
-
-int Tutor::sentElements() const {
-  int n = 0;
-  for (int i = 0; i < sent_n_; i++) n += (int)strlen(sent_[i].pat);
-  return n;
-}
-
 void Tutor::skip(uint32_t now) {
   if (st_ != St::Off) nextTarget(now);
 }
@@ -242,43 +284,88 @@ void Tutor::skip(uint32_t now) {
 void Tutor::onPlayDone(uint32_t now) {
   if (st_ != St::Playing) return;
   st_ = St::Listening;
-  sent_n_ = 0;
   listen_t_ = now;
   setNote("Your turn");
   if (hint_) printHint();
   else printf_("Your turn: ");
 }
 
+bool Tutor::allHit() const { return n_ > 0 && hits_ == (uint8_t)((1u << n_) - 1); }
+
+// There is no wrong answer: it keeps listening. The moment the last letters sent are the
+// group, that's the check. Each letter of the group you hit is remembered (hits()).
 void Tutor::onChar(const char* text, const char* pattern, float gap, uint32_t now) {
+  if (st_ == St::Playing) {  // keyed over the example: stop waiting for it
+    st_ = St::Listening;
+    setNote("Send it");
+  }
+  if (st_ == St::Pause && !last_ok_) afterPause(now);  // "once more": no need to wait for it
   if (st_ != St::Listening) return;
-  if (sent_n_ < kMaxSent) {
+  if (sent_n_ == kMaxSent) {  // full: drop the oldest, the newest letters are the ones that matter
+    for (int i = 1; i < kMaxSent; i++) sent_[i - 1] = sent_[i];
+    sent_n_--;
+  }
+  {
     Sent& s = sent_[sent_n_++];
     snprintf(s.text, sizeof(s.text), "%s", text);
     snprintf(s.pat, sizeof(s.pat), "%s", pattern);
     s.gap = gap;
   }
   printf_("%s ", text);
+  if (chars_ < n_ && text[0] == target_[chars_] && !text[1] && !hint_ && sounds_ == 0) first_ok_ |= (uint8_t)(1u << chars_);
+  chars_++;
+  attempt_chars_++;
   last_t_ = now;
   rev_++;
+  if (text[0] && !text[1]) {
+    for (int i = 0; i < n_; i++) {
+      if (target_[i] == text[0] && !(hits_ & (1u << i))) { hits_ |= (uint8_t)(1u << i); break; }
+    }
+  }
+
+  bool tail = sent_n_ >= n_;
+  for (int i = 0; tail && i < n_; i++) {
+    const Sent& s = sent_[sent_n_ - n_ + i];
+    tail = s.text[0] == target_[i] && s.text[1] == 0;
+  }
+  if (tail) {
+    check(now, true);
+  } else if (attempt_chars_ >= kStruggle * n_) {  // having trouble: make it easier, quietly
+    int missing = -1;  // a letter of the group that hasn't been sent at all
+    for (int i = n_ - 1; i >= 0; i--) if (!(hits_ & (1u << i))) missing = i;
+    if (n_ > 1 && !drill_ && missing >= 0) {
+      // One letter isn't coming: just that one for now, then the group again.
+      if (first_try_) {
+        recordLetters(false);
+        if (!is_intro_) countRound(false);
+        first_try_ = false;
+      }
+      snprintf(group_save_, sizeof(group_save_), "%s", target_);
+      target_[0] = target_[missing];
+      target_[1] = 0;
+      n_ = 1;
+      drill_ = true;
+      beginAttempt(now, true, false, "Just this one");
+    } else if (!hint_) {
+      hint_ = true;
+      printHint();
+    }
+  }
 }
 
 void Tutor::update(uint32_t now) {
   switch (st_) {
     case St::Listening:
-      if (sent_n_ >= n_ && now - last_t_ >= kQuietDoneMs) judge(now);
-      else if (sent_n_ > 0 && own_pace_) {
-        // Your own pace: a half-sent answer waits for you. It is judged early only when you
-        // have already sent as many dits and dahs as the target has (letters run together).
-        if (sentElements() >= targetElements() && now - last_t_ >= kQuietDoneMs) judge(now);
-      } else if (sent_n_ > 0 && now - last_t_ >= kQuietWaitMs) judge(now);
-      else if (sent_n_ == 0 && !own_pace_) {
+      if (allHit() && now - last_t_ >= kQuietDoneMs) {
+        check(now, false);  // every letter, but not as the group: a check, and the group once more
+      } else if (sent_n_ == 0 && !own_pace_) {
         // Nothing sent yet: first the rhythm, later the sound. listen_t_ restarts after each sound.
         uint32_t waited = now - listen_t_;
         if (sounds_ == 0 && !hint_ && waited >= hint_delay_) {
           hint_ = true;
           rev_++;
           printHint();
-        } else if (hint_ && sounds_ < kMaxSounds &&
+        } else if (chars_ == 0 && hint_ && sounds_ < kMaxSounds &&  // once you've tried it, no sound unless asked
                    waited >= (sounds_ ? kSoundAgainMs : hint_delay_ + kSoundAfterHintMs)) {
           setNote("Listen");
           playSound();
@@ -286,133 +373,88 @@ void Tutor::update(uint32_t now) {
       }
       break;
     case St::Pause:
-      if ((int32_t)(now - pause_until_) >= 0) {
-        // A miss never moves on: the same letters come back, easier each time.
-        Next next = next_;
-        next_ = Next::Target;
-        first_try_ = false;
-        switch (next) {
-          case Next::Retry:  // rhythm shown straight away; from the second miss it is played too
-            beginAttempt(now, true, fails_ >= 2, "Try again");
-            break;
-          case Next::Drill:  // a group missed three times: just the letter that went wrong, shown and played
-            snprintf(group_save_, sizeof(group_save_), "%s", target_);
-            target_[0] = drill_c_;
-            target_[1] = 0;
-            n_ = 1;
-            drill_ = true;
-            beginAttempt(now, true, true, "Just this one");
-            break;
-          case Next::Regroup:  // got the single letter: back to the group it came from
-            snprintf(target_, sizeof(target_), "%s", group_save_);
-            n_ = (int)strlen(target_);
-            drill_ = false;
-            fails_ = 1;
-            beginAttempt(now, true, false, "Now together");
-            break;
-          default:
-            nextTarget(now);
-            break;
-        }
-      }
+      if ((int32_t)(now - pause_until_) >= 0) afterPause(now);
       break;
     default:
       break;
   }
 }
 
-void Tutor::judge(uint32_t now) {
-  bool ok = sent_n_ == n_;
-  for (int i = 0; ok && i < n_; i++) ok = sent_[i].text[0] == target_[i] && sent_[i].text[1] == 0;
+void Tutor::afterPause(uint32_t now) {
+  if (last_ok_ && drill_) {  // got the single letter: back to the group it came from
+    snprintf(target_, sizeof(target_), "%s", group_save_);
+    n_ = (int)strlen(target_);
+    drill_ = false;
+    beginAttempt(now, true, false, "Now together");
+  } else if (last_ok_) nextTarget(now);
+  else beginAttempt(now, hint_, false, "Once more");
+}
 
-  printf_("\n%s", ok ? "OK " : "X  ");
-  if (ok) printf_("Correct.");
-  else {
-    printf_("Wanted");
-    for (int i = 0; i < n_; i++) printf_(" %c", target_[i]);
-    printf_(", got");
-    for (int i = 0; i < sent_n_; i++) printf_(" %s", sent_[i].text);
-    printf_(".");
-  }
-  printf_("\n");
+// One more round in the count towards the next letter (clean: right first go, no help).
+void Tutor::countRound(bool clean) {
+  int window = advance_ ? advance_ : 10;  // with adding letters off, still show the last 10
+  res_[res_i_] = clean;
+  res_i_ = (res_i_ + 1) % window;
+  if (res_n_ < window) res_n_++;
+  printf_("   Recent: %d/%d right without hints\n", recentGood(), res_n_);
+}
 
-  // Gaps between the letters you sent.
-  if (sent_n_ > 1) {
-    printf_("   Gaps:");
-    for (int i = 1; i < sent_n_; i++) {
-      float g = sent_[i].gap;
-      const char* note = g < kShortGap ? "short, aim for 3" : (g > 7 ? "long, fine for now" : "good");
-      printf_("  %s>%s %.1f dits (%s)", sent_[i - 1].text, sent_[i].text, (double)g, note);
-    }
-    printf_("\n");
-  }
-
-  const char* why = nullptr;  // spacing problem, for the screen
-  if (!ok) {
-    // Same dits and dahs, split differently? Then it's a spacing problem.
-    char want[64] = {0}, got[64] = {0};
-    for (int i = 0; i < n_; i++) {
-      size_t used;
-      char s[2] = {target_[i], 0};
-      const char* p = morseFromText(s, &used);
-      if (p) strncat(want, p, sizeof(want) - strlen(want) - 1);
-    }
-    for (int i = 0; i < sent_n_; i++) strncat(got, sent_[i].pat, sizeof(got) - strlen(got) - 1);
-
-    if (strcmp(want, got) == 0) {
-      if (sent_n_ < n_) {
-        why = "Letters ran together";
-        printf_("   Right dits and dahs, but letters ran together. Leave about 3 dits of silence between letters.\n");
-      } else if (sent_n_ > n_) {
-        why = "A letter got split";
-        printf_("   Right dits and dahs, but a letter got split. Keep each letter's dits and dahs together.\n");
-      } else {
-        why = "Pauses in the wrong places";
-        printf_("   Right dits and dahs, but split in the wrong places. Listen to where the pauses fall.\n");
-      }
-    } else {
-      int m = n_ > sent_n_ ? n_ : sent_n_;
-      for (int i = 0; i < m; i++) {
-        char rw[40] = "-", rg[40] = "-";
-        if (i < n_) rhythmOf(target_[i], rw, sizeof(rw));
-        if (i < sent_n_) morseRhythm(sent_[i].pat, rg, sizeof(rg));
-        bool same = i < n_ && i < sent_n_ && strcmp(rw, rg) == 0;
-        if (!same) {
-          printf_("   Letter %d: wanted %c (%s), sent %s (%s)\n", i + 1,
-                  i < n_ ? target_[i] : '-', rw, i < sent_n_ ? sent_[i].text : "nothing", rg);
-        }
-      }
-    }
-  }
-
-  // How well you know each letter: up when right with no help, down when wrong or it had to be played.
-  bool clean = ok && !hint_ && sounds_ == 0;
-  // On a miss with the right number of letters, only the letters that were wrong lose a point.
-  int first_wrong = 0;
-  bool wrong_at[kMaxGroup] = {false};
-  for (int i = 0; i < n_; i++) {
-    wrong_at[i] = !ok && (sent_n_ != n_ || sent_[i].text[0] != target_[i] || sent_[i].text[1] != 0);
-  }
-  for (int i = n_ - 1; i >= 0; i--) if (wrong_at[i]) first_wrong = i;
+// Each letter's own record, from the first go at this target (silently: nothing is shown).
+void Tutor::recordLetters(bool full) {
   for (int i = 0; i < n_; i++) {
     int k = indexOf(target_[i]);
     if (k < 0 || strchr(target_, target_[i]) != target_ + i) continue;  // once per letter
-    bool bad = false;
-    for (int j = i; j < n_; j++) bad = bad || (target_[j] == target_[i] && wrong_at[j]);
-    int step = clean ? 1 : (bad || (ok && sounds_ > 0)) ? -1 : 0;
-    setKnow(k, know_[k] + step);
+    bool right = true;
+    for (int j = i; j < n_; j++) right = right && (target_[j] != target_[i] || (first_ok_ & (1u << j)));
+    // Sent right but with the rhythm showing, or a new letter just played for you: neither way.
+    bool sent_ok = full && chars_ == n_;
+    if (!right && sent_ok && (sounds_ == 0 || is_intro_)) {
+      due_[k] = round_ + 2;
+      continue;
+    }
+    hist_[k] = (uint16_t)((hist_[k] << 1) | (right ? 0 : 1));
+    if (right) {
+      setKnow(k, know_[k] + 1);
+      if (weak(k) && know_[k] > 1) know_[k] = 1;
+      due_[k] = round_ + kGapRounds[know_[k]];
+    } else {
+      setKnow(k, know_[k] - 2);
+      due_[k] = round_ + 2;  // soon, but not the very next round
+    }
+  }
+}
+
+// full: the group was sent as shown (whatever came before it). Otherwise every letter
+// of it was sent, with extras or out of order: also a check, then the same group again.
+void Tutor::check(uint32_t now, bool full) {
+  // Right first go with no help: the only kind that counts towards the next letter.
+  bool clean = full && first_try_ && chars_ == n_ && !hint_ && sounds_ == 0;
+
+  if (full) {
+    printf_("\nOK  Correct.\n");
+    if (n_ > 1) {  // gaps between the letters of the group
+      printf_("   Gaps:");
+      for (int i = sent_n_ - n_ + 1; i < sent_n_; i++) {
+        float g = sent_[i].gap;
+        const char* note = g < kShortGap ? "short, aim for 3" : (g > 7 ? "long, fine for now" : "good");
+        printf_("  %s>%s %.1f dits (%s)", sent_[i - 1].text, sent_[i].text, (double)g, note);
+      }
+      printf_("\n");
+    }
+  } else {
+    printf_("\nOK  All the letters. Once more, as a group.\n");
   }
 
-  uint32_t pause = kPauseMs;
+  if (first_try_) recordLetters(full);
+  uint32_t pause = full ? kPauseMs : kPartPauseMs;
   bool levelUp = false;
-  if (!is_intro_ && first_try_) {  // only first attempts without help count towards the next letter
-    res_[res_i_] = clean;
-    res_i_ = (res_i_ + 1) % kWindow;
-    if (res_n_ < kWindow) res_n_++;
-    int good = 0;
-    for (int i = 0; i < res_n_; i++) good += res_[i];
-    printf_("   Recent: %d/%d right without hints\n", good, res_n_);
-    if (clean && res_n_ == kWindow && good >= 9 && level_ < maxLevel()) {
+  if (!is_intro_ && first_try_) {
+    countRound(clean);
+    int window = advance_ ? advance_ : 10;
+    int good = recentGood();
+    bool any_weak = false;  // a letter still going wrong: work on that before adding another
+    for (int i = 0; i < level_; i++) any_weak = any_weak || weak(i);
+    if (clean && !any_weak && advance_ && res_n_ == window && good >= window * 9 / 10 && level_ < maxLevel()) {
       level_++;
       res_n_ = res_i_ = 0;
       printf_("\n*** Level up! %d letters. ***\n", level_);
@@ -421,23 +463,9 @@ void Tutor::judge(uint32_t now) {
       pause = 2 * kPauseMs;
     }
   }
-
-  if (ok) {
-    next_ = drill_ ? Next::Regroup : Next::Target;
-  } else {
-    fails_++;
-    if (!drill_ && n_ > 1 && fails_ >= 3) {
-      next_ = Next::Drill;
-      drill_c_ = target_[first_wrong];
-    } else {
-      next_ = Next::Retry;
-    }
-    printf_("   Try again.\n");
-  }
-  last_ok_ = ok;
-  if (levelUp) setNote("Level up!");
-  else if (ok) setNote("Correct");
-  else setNote(why ? why : "Try again");
+  first_try_ = false;
+  last_ok_ = full;
+  setNote(levelUp ? "Level up!" : full ? "Correct" : "Once more");
   st_ = St::Pause;
   pause_until_ = now + pause;
 }

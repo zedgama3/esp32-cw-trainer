@@ -5,6 +5,7 @@
 #include "ui.h"
 
 #ifdef BOARD_HAS_SCREEN
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 
@@ -31,12 +32,18 @@ QueueHandle_t g_cmds;  // touch -> console: command lines
 struct Cmd { char line[12]; };
 
 i2c_master_dev_handle_t g_touch;
+std::atomic<bool> g_dark{false};       // backlight off: a touch only wakes the screen
+std::atomic<uint32_t> g_touches{0};    // counts polls with a finger down (the console task's sign of use)
 
 enum Page { PageHome, PageTutor, PageDecode, PageSettings, PageTest, PageCount };
 lv_obj_t* g_page[PageCount];
 Page g_cur = PageHome;
 
 UiState g_st = {};
+
+// Battery indicator: one label per page. Home shows the percentage too; the
+// other pages only have room for the symbol, in the top right corner.
+lv_obj_t* g_batt[PageCount];
 UiTutor g_tu = {};
 
 // Tutor page
@@ -59,7 +66,7 @@ lv_obj_t* g_logBox;
 lv_obj_t* g_log;
 
 // Settings rows: label showing the value, and what the -/+ buttons send.
-enum Row { RowWpm, RowFarns, RowPitch, RowLevel, RowGroup, RowCount };
+enum Row { RowWpm, RowFarns, RowPitch, RowLevel, RowGroup, RowAdvance, RowSleep, RowCount };
 lv_obj_t* g_rowVal[RowCount];
 lv_obj_t* g_modeLbl;
 lv_obj_t* g_swapLbl;
@@ -74,13 +81,21 @@ void send(const char* fmt, int v = 0) {
 // ---- touch ----
 void touchRead(lv_indev_t*, lv_indev_data_t* data) {
   static int16_t x = 0, y = 0;
+  static bool swallow = false;  // this touch woke the screen: it presses nothing, until the finger lifts
   uint8_t reg = 0x02, b[5];
   data->state = LV_INDEV_STATE_RELEASED;
   // The controller doesn't answer while it sleeps (no finger): that reads as "released".
-  if (i2c_master_transmit_receive(g_touch, &reg, 1, b, sizeof(b), 20) == ESP_OK && b[0] > 0) {
-    x = (int16_t)(((b[1] & 0x0F) << 8) | b[2]);
-    y = (int16_t)(((b[3] & 0x0F) << 8) | b[4]);
-    data->state = LV_INDEV_STATE_PRESSED;
+  // Every so often it answers with all FF bytes instead (seen every 10-30 s): not a finger.
+  bool down = i2c_master_transmit_receive(g_touch, &reg, 1, b, sizeof(b), 20) == ESP_OK && b[0] >= 1 && b[0] <= 2;
+  int16_t tx = (int16_t)(((b[1] & 0x0F) << 8) | b[2]), ty = (int16_t)(((b[3] & 0x0F) << 8) | b[4]);
+  if (down && tx < kW && ty < kH) {
+    g_touches++;
+    if (g_dark) swallow = true;
+    x = tx;
+    y = ty;
+    if (!swallow) data->state = LV_INDEV_STATE_PRESSED;
+  } else {
+    swallow = false;
   }
   data->point.x = x;
   data->point.y = y;
@@ -136,7 +151,6 @@ void append(char* buf, size_t max, const char* s, lv_obj_t* label, lv_obj_t* box
 
 // ---- tutor page ----
 lv_color_t green() { return lv_palette_main(LV_PALETTE_LIGHT_GREEN); }
-lv_color_t red() { return lv_palette_main(LV_PALETTE_RED); }
 lv_color_t grey() { return lv_palette_lighten(LV_PALETTE_GREY, 1); }
 
 // Rhythm as bars drawn to time: dit 1 unit, dah 3, gaps 1.
@@ -202,12 +216,12 @@ void tutorDraw() {
       lv_obj_t* l = lv_label_create(col);
       lv_label_set_text(l, s);
       lv_obj_set_style_text_font(l, big, 0);
-      if (t.phase == 3) lv_obj_set_style_text_color(l, t.ok ? green() : lv_color_white(), 0);
+      // A letter turns green as you send it; a check turns them all green. Nothing is ever red.
+      if (t.phase == 3 || (t.hits & (1u << i))) lv_obj_set_style_text_color(l, green(), 0);
 
       size_t used;
       const char* pat = morseFromText(s, &used);
-      // The tutor decides when the rhythm appears; after a miss it's shown with the result too.
-      bool showHint = t.hint || (t.phase == 3 && !t.ok);
+      bool showHint = t.hint;  // the tutor decides when the rhythm appears
       if (!pat || !showHint || g_st.hint == 'O') continue;
       if (g_st.hint == 'W') {
         char r[40];
@@ -224,10 +238,14 @@ void tutorDraw() {
     }
   }
 
-  lv_label_set_text(g_tuSent, t.sent);
-  lv_obj_set_style_text_color(g_tuSent, t.phase == 3 ? (t.ok ? green() : red()) : lv_color_white(), 0);
-  lv_label_set_text(g_tuNote, t.note);
-  lv_obj_set_style_text_color(g_tuNote, t.phase == 3 ? (t.ok ? green() : red()) : grey(), 0);
+  // The full check takes the place of what you sent; the smaller one (all the letters, so the
+  // same group once more) goes in the note line and what you sent stays up.
+  if (t.phase == 3 && t.ok) lv_label_set_text(g_tuSent, LV_SYMBOL_OK);
+  else lv_label_set_text(g_tuSent, t.sent);
+  lv_obj_set_style_text_color(g_tuSent, t.phase == 3 && t.ok ? green() : lv_color_white(), 0);
+  if (t.phase == 3 && !t.ok) lv_label_set_text_fmt(g_tuNote, LV_SYMBOL_OK " %s", t.note);
+  else lv_label_set_text(g_tuNote, t.note);
+  lv_obj_set_style_text_color(g_tuNote, t.phase == 3 ? green() : grey(), 0);
 }
 
 // ---- events (LVGL task) ----
@@ -292,6 +310,31 @@ void onStep(lv_event_t* e) {
     case RowPitch: g_st.pitch = (uint16_t)clampi(g_st.pitch + dir * 50, MIN_PITCH, MAX_PITCH); send("p %d", g_st.pitch); break;
     case RowLevel: send("l %d", g_st.level + dir); break;
     case RowGroup: send("g %d", g_st.group + dir); break;
+    case RowAdvance: {
+      // 10 (quickest) .. 50, then "hold" (0): letters are added only from the Letters row.
+      int a = g_st.advance;
+      const int top = 50;  // Tutor::kMaxAdvance
+      if (dir > 0) a = a == 0 ? 0 : a >= top ? 0 : a + 10;
+      else a = a == 0 ? top : a <= 10 ? 10 : a - 10;
+      send("d %d", a);
+      break;
+    }
+    case RowSleep: {
+      // Minutes, then "off" (0) past the longest. A value set from the console steps to the nearest of these.
+      static const uint8_t opts[] = {1, 2, 5, 10, 30, 0};
+      const int n = (int)sizeof(opts);
+      auto key = [](int m) { return m ? m : 1000; };
+      int cur = key(g_st.sleep), pick = g_st.sleep;
+      if (dir > 0) {
+        for (int i = 0; i < n; i++) if (key(opts[i]) > cur) { pick = opts[i]; break; }
+      } else {
+        for (int i = n - 1; i >= 0; i--) if (key(opts[i]) < cur) { pick = opts[i]; break; }
+      }
+      if (pick == g_st.sleep) break;
+      g_st.sleep = (uint8_t)pick;
+      send("i %d", pick);
+      break;
+    }
   }
 }
 
@@ -329,6 +372,17 @@ lv_obj_t* page(lv_obj_t* scr, Page id) {
   return p;
 }
 
+// A page's battery indicator. It sits outside the page's layout, so it takes no room.
+void battLabel(Page id) {
+  lv_obj_t* l = lv_label_create(g_page[id]);
+  lv_obj_add_flag(l, LV_OBJ_FLAG_IGNORE_LAYOUT);
+  lv_obj_set_style_text_color(l, grey(), 0);
+  lv_label_set_text(l, "");
+  if (id == PageHome) lv_obj_align(l, LV_ALIGN_TOP_MID, 0, -20);  // in the space above the tiles
+  else lv_obj_align(l, LV_ALIGN_TOP_RIGHT, 0, 0);
+  g_batt[id] = l;
+}
+
 // Top of a page: its name in small type.
 void title(lv_obj_t* p, const char* name) {
   lv_obj_t* l = lv_label_create(p);
@@ -338,7 +392,7 @@ void title(lv_obj_t* p, const char* name) {
 
 void tile(lv_obj_t* parent, const char* icon, const char* name, lv_palette_t color, Page target) {
   lv_obj_t* b = lv_button_create(parent);
-  lv_obj_set_size(b, 105, 121);
+  lv_obj_set_size(b, 105, 111);
   lv_obj_set_style_bg_color(b, lv_palette_darken(color, 2), 0);
   lv_obj_set_style_radius(b, 22, 0);
   lv_obj_set_flex_flow(b, LV_FLEX_FLOW_COLUMN);
@@ -403,6 +457,7 @@ void build(const char* version) {
   lv_obj_t* p = page(scr, PageHome);
   lv_obj_set_flex_flow(p, LV_FLEX_FLOW_ROW_WRAP);
   lv_obj_set_flex_align(p, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_SPACE_BETWEEN);
+  lv_obj_set_style_pad_top(p, 34, 0);  // room for the battery indicator
   tile(p, LV_SYMBOL_AUDIO, "Tutor", LV_PALETTE_BLUE, PageTutor);
   tile(p, LV_SYMBOL_EDIT, "Decode", LV_PALETTE_GREEN, PageDecode);
   tile(p, LV_SYMBOL_SETTINGS, "Settings", LV_PALETTE_BLUE_GREY, PageSettings);
@@ -448,6 +503,8 @@ void build(const char* version) {
   stepRow(p, RowPitch, "Pitch");
   stepRow(p, RowLevel, "Letters");
   stepRow(p, RowGroup, "Group");
+  stepRow(p, RowAdvance, "Pace");
+  stepRow(p, RowSleep, "Sleep");
   lv_obj_set_size(button(p, "", onHint, nullptr, &g_hintLbl), LV_PCT(100), 46);
   lv_obj_set_size(button(p, "", onMode, nullptr, &g_modeLbl), LV_PCT(100), 46);
   lv_obj_set_size(button(p, "", onSwap, nullptr, &g_swapLbl), LV_PCT(100), 46);
@@ -463,6 +520,8 @@ void build(const char* version) {
   lv_obj_set_size(button(row, "Buzzer", onBuzzer), 96, 44);
   snprintf(g_logText, sizeof(g_logText), "Firmware %s\n%s\n", version, BOARD_NAME);
   g_logBox = textBox(p, &lv_font_montserrat_14, g_logText, &g_log);
+
+  for (int i = 0; i < PageCount; i++) battLabel((Page)i);
 }
 
 void settingsDraw() {
@@ -472,6 +531,10 @@ void settingsDraw() {
   lv_label_set_text_fmt(g_rowVal[RowPitch], "%u", (unsigned)g_st.pitch);
   lv_label_set_text_fmt(g_rowVal[RowLevel], "%u", (unsigned)g_st.level);
   lv_label_set_text_fmt(g_rowVal[RowGroup], "%u", (unsigned)g_st.group);
+  if (g_st.advance) lv_label_set_text_fmt(g_rowVal[RowAdvance], "%u", (unsigned)g_st.advance);
+  else lv_label_set_text(g_rowVal[RowAdvance], "hold");
+  if (g_st.sleep) lv_label_set_text_fmt(g_rowVal[RowSleep], "%um", (unsigned)g_st.sleep);
+  else lv_label_set_text(g_rowVal[RowSleep], "off");
   lv_label_set_text(g_paceLbl, g_st.pace ? "My pace" : "Timed");
   lv_label_set_text_fmt(g_hintLbl, "Hints: %s", g_st.hint == 'W' ? "words" : g_st.hint == 'O' ? "off" : "bars");
   lv_label_set_text_fmt(g_modeLbl, "Key: %s", g_st.mode == 'A' ? "Iambic A" : g_st.mode == 'S' ? "Straight" : "Iambic B");
@@ -581,5 +644,27 @@ bool uiReadCommand(char* line, size_t max) {
   if (xQueueReceive(g_cmds, &c, 0) != pdTRUE) return false;
   snprintf(line, max, "%s", c.line);
   return true;
+}
+
+void uiScreen(bool on) {
+  g_dark = !on;
+  gpio_set_level((gpio_num_t)PIN_LCD_BL, on ? 1 : 0);
+}
+
+uint32_t uiTouches() { return g_touches; }
+
+void uiBattery(int percent, bool usb) {
+  lvgl_port_lock(0);
+  const char* sym = percent >= 88 ? LV_SYMBOL_BATTERY_FULL : percent >= 63 ? LV_SYMBOL_BATTERY_3 :
+                    percent >= 38 ? LV_SYMBOL_BATTERY_2 : percent >= 13 ? LV_SYMBOL_BATTERY_1 : LV_SYMBOL_BATTERY_EMPTY;
+  lv_color_t color = percent <= BAT_LOW_PCT ? lv_palette_main(LV_PALETTE_RED) : grey();
+  for (int i = 0; i < PageCount; i++) {
+    lv_obj_t* l = g_batt[i];
+    if (percent < 0) lv_label_set_text(l, "");
+    else if (i == PageHome) lv_label_set_text_fmt(l, "%s%s  %d%%", usb ? LV_SYMBOL_USB "  " : "", sym, percent);
+    else lv_label_set_text(l, sym);
+    lv_obj_set_style_text_color(l, color, 0);
+  }
+  lvgl_port_unlock();
 }
 #endif  // BOARD_HAS_SCREEN

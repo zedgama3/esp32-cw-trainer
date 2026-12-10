@@ -24,15 +24,18 @@ struct UiState {
   bool pace;        // tutor at your own pace (no timed hints)
   uint8_t level;
   uint8_t group;
+  uint8_t advance;  // first attempts looked at before a letter is added (0 = never added)
+  uint8_t sleep;    // minutes without use before the watch turns off (0 = never)
 };
 
 struct UiTutor {
-  uint8_t phase;    // 0 off, 1 playing it for you, 2 your turn, 3 result
-  bool ok;          // result: right
+  uint8_t phase;    // 0 off, 1 playing it for you, 2 your turn, 3 a check
+  bool ok;          // the check: sent as the group (false: all its letters, so the same group once more)
+  uint8_t hits;     // bit i: letter i of the target has been sent (drawn green)
   bool hint;        // show the rhythm under the letters (the tutor decides when)
   char target[8];   // letters to send back
   char sent[40];    // what you sent, space separated
-  char note[40];    // "Listen", "Your turn", "Try again", ...
+  char note[40];    // "Listen", "Your turn", "Once more", ...
   uint8_t good, total;  // recent rounds right / counted
 };
 
@@ -43,6 +46,9 @@ void uiTutor(const UiTutor& t);             // tutor page
 void uiDecoded(const char* s);              // adds decoded text to the Decode page
 void uiLog(const char* s);                  // adds a line to the Test page (messages, self-test results)
 bool uiReadCommand(char* line, size_t max); // next command from a touch; false if none
+void uiScreen(bool on);                     // backlight; the touch that wakes a dark screen does nothing else
+uint32_t uiTouches();                       // goes up while a finger is on the screen
+void uiBattery(int percent, bool usb);      // battery indicator (percent < 0: not known yet); usb: a computer is connected
 #else
 inline void uiInit(const char*) {}
 inline void uiState(const UiState&) {}
@@ -50,4 +56,7 @@ inline void uiTutor(const UiTutor&) {}
 inline void uiDecoded(const char*) {}
 inline void uiLog(const char*) {}
 inline bool uiReadCommand(char*, size_t) { return false; }
+inline void uiScreen(bool) {}
+inline uint32_t uiTouches() { return 0; }
+inline void uiBattery(int, bool) {}
 #endif
