@@ -24,6 +24,10 @@ const int kStruggle = 3;              // this many times the group's length sent
 const uint8_t kGapRounds[kKnowMax + 1] = {2, 3, 5, 8, 12, 18};  // rounds until a letter right first go comes back, by box
 const int kWeakWrong = 3;             // wrong this many of the last 10: held in the low boxes
 const float kShortGap = 2.5f;         // dits; below this a letter gap is "short"
+const float kStreamMinMs = 500;       // the line moves at the rate you clear letters, within these limits per letter
+const float kStreamMaxMs = 5000;
+const float kStreamSmooth = 0.15f;    // how much each letter moves the pace: slowly, so the speed never lurches
+const uint32_t kStreamBreakMs = 8000; // longer than this on a letter is a break, not your pace
 const int kIntroCount = 3;            // times a new letter comes up alone (played for you the first time only)
 
 void rhythmOf(char c, char* out, size_t n) {
@@ -128,7 +132,7 @@ int Tutor::indexOf(char c) {
 void Tutor::start(uint32_t now) {
   printf_("\n=== Tutor: level %d of %d. %s "
           "r = hear it, n = skip, q = quit ===\n", level_, maxLevel(),
-          stream_ ? "Send each letter as it comes up; the next one is shown." : "Send the letters shown.");
+          stream_ ? "Send the letter at the head of the line; it clears and the next one is up." : "Send the letters shown.");
   if (level_ <= 6) {
     printf_("Letters so far:");
     for (int i = 0; i < level_; i++) {
@@ -144,8 +148,8 @@ void Tutor::start(uint32_t now) {
   round_ = 0;
   for (int i = 0; i < level_; i++) due_[i] = rand_() % (uint32_t)(kGapRounds[know(i)] + 1);
   res_n_ = res_i_ = 0;
-  target_[0] = next_[0] = cleared_[0] = 0;
-  next_intro_ = false;
+  target_[0] = next_[0] = 0;
+  cleared_n_ = 0;
   nextTarget(now);
 }
 
@@ -174,13 +178,13 @@ char Tutor::pickOne(char avoid) {
     if (score < best_score) { best_score = score; best = k; }
   }
   if (best < 0) best = 0;
-  due_[best] = round_ + 3;  // until its result says otherwise
+  due_[best] = round_ + kAhead + 2;  // not again while it is in the line, if others can go; its result sets it properly
   return kKochOrder[best];
 }
 
-// Stream: the letter shown as next becomes the one to send, and another is picked to
-// follow it (never the same letter twice running). A new letter is first seen as the
-// next one, and is played when its turn comes.
+// Stream: the letter behind the head becomes the one to send, and another joins the end
+// of the line (never the same letter twice running). A new letter joins at the end and
+// is played when it reaches the head.
 void Tutor::nextStream(uint32_t now, const char* note) {
   drill_ = false;
   char newest = kKochOrder[level_ - 1];
@@ -188,7 +192,11 @@ void Tutor::nextStream(uint32_t now, const char* note) {
   bool intro;
   if (next_[0]) {
     cur = next_[0];
-    intro = next_intro_;
+    intro = next_intro_[0];
+    for (int i = 0; i < kAhead; i++) {
+      next_[i] = next_[i + 1];
+      next_intro_[i] = i + 1 < kAhead && next_intro_[i + 1];
+    }
   } else {  // starting: a new letter goes first
     intro = intro_sound_;
     intro_sound_ = false;
@@ -200,22 +208,35 @@ void Tutor::nextStream(uint32_t now, const char* note) {
   n_ = 1;
   is_intro_ = intro;
   round_++;
-  next_intro_ = intro_sound_;
-  intro_sound_ = false;
-  next_[0] = next_intro_ ? newest : pickOne(cur);
+  for (int i = (int)strlen(next_); i < kAhead; i++) {
+    next_[i] = pickOne(i ? next_[i - 1] : cur);
+    next_[i + 1] = 0;
+    next_intro_[i] = false;
+  }
+  if (intro_sound_) {  // a letter was just added: it comes in at the end of the line
+    intro_sound_ = false;
+    next_[kAhead - 1] = newest;
+    next_intro_[kAhead - 1] = true;
+  }
   first_ok_ = 0;
   first_try_ = true;
   chars_ = 0;
   beginAttempt(now, intro, intro, intro ? "New letter" : note ? note : "Send it");
 }
 
+// How long a screen should take to move the line along by one letter: your own recent
+// rate of clearing them, changing slowly.
+uint32_t Tutor::streamMs() const {
+  float ms = pace_ms_;
+  return (uint32_t)(ms < kStreamMinMs ? kStreamMinMs : ms > kStreamMaxMs ? kStreamMaxMs : ms);
+}
+
 void Tutor::nextTarget(uint32_t now) {
   if (stream_) {
-    cleared_[0] = 0;  // skipped or just started: nothing was cleared
     nextStream(now, nullptr);
     return;
   }
-  next_[0] = cleared_[0] = 0;
+  next_[0] = 0;
   drill_ = false;
   char newest = kKochOrder[level_ - 1];
   if (intro_left_ > 0) {
@@ -421,7 +442,7 @@ void Tutor::update(uint32_t now) {
     case St::Listening:
       if (allHit() && now - last_t_ >= kQuietDoneMs) {
         check(now, false);  // every letter, but not as the group: a check, and the group once more
-      } else if (sent_n_ == 0 && !own_pace_) {
+      } else if (sent_n_ == 0 && !own_pace_ && !stream_) {  // a stream never prompts: silence means you've left
         // Nothing sent yet: first the rhythm, later the sound. listen_t_ restarts after each sound.
         uint32_t waited = now - listen_t_;
         if (sounds_ == 0 && !hint_ && waited >= hint_delay_) {
@@ -485,8 +506,10 @@ void Tutor::streamHit(uint32_t now) {
     recordLetters(true);
     if (!is_intro_) levelUp = countFirstGo(clean);
   }
-  cleared_[0] = target_[0];
-  cleared_[1] = 0;
+  // Your pace, for the screen's flow: from letters sent unprompted (waiting for one to arrive included), and not from a break.
+  uint32_t took = now - listen_t_;
+  if (!is_intro_ && !hint_ && sounds_ == 0 && took <= kStreamBreakMs) pace_ms_ += kStreamSmooth * ((float)took - pace_ms_);
+  cleared_n_++;
   nextStream(now, levelUp ? "Level up!" : nullptr);
 }
 

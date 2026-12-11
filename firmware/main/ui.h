@@ -35,9 +35,10 @@ struct UiTutor {
   uint8_t hits;     // bit i: letter i of the target has been sent (drawn green)
   bool hint;        // show the rhythm under the letters (the tutor decides when)
   char target[8];   // letters to send back
-  bool stream;      // one letter at a time: the one just cleared on its left, the next one on its right
-  char next[2];
-  char done[2];
+  bool stream;      // a line of letters moving right to left: target is its head, next the letters behind it
+  char next[6];
+  uint16_t cleared; // goes up each time the head is sent and clears
+  uint16_t streamMs;  // time for the line to move along by one letter
   char sent[40];    // what you sent, space separated
   char note[40];    // "Listen", "Your turn", "Once more", ...
   uint8_t good, total;  // recent rounds right / counted

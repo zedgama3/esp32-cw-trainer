@@ -154,7 +154,7 @@ lv_color_t green() { return lv_palette_main(LV_PALETTE_LIGHT_GREEN); }
 lv_color_t grey() { return lv_palette_lighten(LV_PALETTE_GREY, 1); }
 
 // Rhythm as bars drawn to time: dit 1 unit, dah 3, gaps 1.
-void bars(lv_obj_t* parent, const char* pat, int unit) {
+lv_obj_t* bars(lv_obj_t* parent, const char* pat, int unit) {
   lv_obj_t* r = lv_obj_create(parent);
   lv_obj_remove_style_all(r);
   lv_obj_remove_flag(r, LV_OBJ_FLAG_CLICKABLE);
@@ -171,12 +171,109 @@ void bars(lv_obj_t* parent, const char* pat, int unit) {
     lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(b, 2, 0);
   }
+  return r;
 }
 
 int patUnits(const char* pat) {
   int u = 0;
   for (const char* p = pat; *p; p++) u += (*p == '-' ? 3 : 1) + (p[1] ? 1 : 0);
   return u;
+}
+
+// ---- stream: a line of letters moving right to left ----
+// The head (the letter to send) is large; the ones behind it are smaller and grey. The line
+// drifts left one letter every streamMs (the rate you have been clearing them) and waits
+// when the head reaches the left edge, so nothing is ever lost. Sending the head makes it
+// disappear: the next letter is the head where it stands and the line carries on. Nothing
+// ever jumps: clear them faster than the line moves and you wait for the next to arrive.
+// The line also runs a little faster while the head is right of kStreamMid and a little
+// slower while it is left of it, so at a steady pace the head settles there.
+const int kStreamPitch = 56;   // px between letters
+const int kStreamLeft = 40;    // head's centre when the line is waiting for you
+const int kStreamMid = 110;    // where the head settles when the line matches your pace
+const int kStreamRight = 150;  // where the head starts
+const int kStreamOff = kW + kStreamPitch;  // head out of sight to the right: no further
+const int kStreamN = 5;        // head + UiTutor::next
+lv_obj_t* g_strLbl[kStreamN];
+lv_obj_t* g_strHint;           // the rhythm under the head, when shown
+int g_strHintW = 0;
+float g_strX = kStreamRight;   // head's centre
+uint16_t g_strCleared = 0;
+bool g_strOn = false;          // the labels above exist
+uint32_t g_strTick = 0;
+
+void streamPlace() {
+  int x = (int)g_strX;
+  for (int i = 0; i < kStreamN; i++)
+    if (g_strLbl[i]) lv_obj_align(g_strLbl[i], LV_ALIGN_LEFT_MID, x + i * kStreamPitch - kStreamPitch / 2, -14);
+  if (g_strHint) lv_obj_align(g_strHint, LV_ALIGN_LEFT_MID, x - g_strHintW / 2, 26);
+}
+
+void streamDraw() {
+  const UiTutor& t = g_tu;
+  if (!g_strOn) {  // just started: the line comes in from the right
+    g_strX = kStreamRight;
+    g_strCleared = t.cleared;
+    g_strTick = lv_tick_get();
+  }
+  // Each letter cleared leaves the next one as the head, one place to the right.
+  g_strX += (float)kStreamPitch * (uint16_t)(t.cleared - g_strCleared);
+  g_strCleared = t.cleared;
+  if (g_strX > kStreamOff) g_strX = kStreamOff;
+  g_strOn = true;
+  g_strHint = nullptr;
+  for (int i = 0; i < kStreamN; i++) g_strLbl[i] = nullptr;
+  for (int i = 0; i < kStreamN; i++) {
+    char s[2] = {i == 0 ? t.target[0] : t.next[i - 1], 0};
+    if (!s[0]) break;
+    lv_obj_t* l = lv_label_create(g_tuRow);
+    lv_obj_add_flag(l, LV_OBJ_FLAG_IGNORE_LAYOUT);
+    lv_obj_set_width(l, kStreamPitch);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_font(l, i == 0 ? &lv_font_montserrat_48 : &lv_font_montserrat_28, 0);
+    if (i) lv_obj_set_style_text_color(l, grey(), 0);
+    lv_label_set_text(l, s);
+    g_strLbl[i] = l;
+  }
+  size_t used;
+  const char* pat = morseFromText(t.target, &used);
+  if (pat && t.hint && g_st.hint != 'O') {
+    if (g_st.hint == 'W') {
+      char r[40];
+      morseRhythm(pat, r, sizeof(r));
+      g_strHintW = 2 * kStreamLeft;
+      g_strHint = lv_label_create(g_tuRow);
+      lv_obj_set_width(g_strHint, g_strHintW);
+      lv_label_set_long_mode(g_strHint, LV_LABEL_LONG_WRAP);
+      lv_obj_set_style_text_align(g_strHint, LV_TEXT_ALIGN_CENTER, 0);
+      lv_obj_set_style_text_color(g_strHint, grey(), 0);
+      lv_label_set_text(g_strHint, r);
+    } else {
+      int units = patUnits(pat);
+      int unit = 2 * kStreamLeft / units;
+      if (unit > 5) unit = 5;
+      if (unit < 1) unit = 1;
+      g_strHintW = units * unit;
+      g_strHint = bars(g_tuRow, pat, unit);
+    }
+    lv_obj_add_flag(g_strHint, LV_OBJ_FLAG_IGNORE_LAYOUT);
+  }
+  streamPlace();
+}
+
+// Moves the line along (LVGL task). It stops while the head waits at the left edge.
+void onStreamTimer(lv_timer_t*) {
+  uint32_t now = lv_tick_get();
+  uint32_t dt = now - g_strTick;
+  g_strTick = now;
+  if (!g_strOn || g_cur != PageTutor || g_strX <= kStreamLeft || !g_tu.streamMs) return;
+  if (dt > 200) dt = 200;
+  int was = (int)g_strX;
+  float gain = 1.0f + 0.6f * (g_strX - kStreamMid) / (float)(kStreamMid - kStreamLeft);  // 0.4 at the left edge
+  if (gain > 2.0f) gain = 2.0f;
+  g_strX -= gain * (float)kStreamPitch * (float)dt / (float)g_tu.streamMs;
+  if (g_strX < kStreamLeft) g_strX = kStreamLeft;
+  if ((int)g_strX != was) streamPlace();
 }
 
 void tutorDraw() {
@@ -187,50 +284,9 @@ void tutorDraw() {
 
   lv_obj_clean(g_tuRow);
   int n = (int)strlen(t.target);
-  lv_obj_set_flex_align(g_tuRow, LV_FLEX_ALIGN_CENTER, t.stream ? LV_FLEX_ALIGN_START : LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  if (!(n > 0 && t.stream)) g_strOn = false;  // its labels went with the row
   if (n > 0 && t.stream) {
-    // Stream: the letter to send in the middle, the one just cleared small and green on its
-    // left, the one coming next smaller and grey on its right. The middle one never moves.
-    const int sideW = 56, midW = 100;
-    const lv_font_t* bigF = &lv_font_montserrat_48;
-    const lv_font_t* smallF = &lv_font_montserrat_28;
-    int drop = (lv_font_get_line_height(bigF) - lv_font_get_line_height(smallF)) / 2;  // level with the middle of the big letter
-    for (int i = 0; i < 3; i++) {
-      lv_obj_t* col = lv_obj_create(g_tuRow);
-      lv_obj_remove_style_all(col);
-      lv_obj_remove_flag(col, LV_OBJ_FLAG_CLICKABLE);
-      lv_obj_set_size(col, i == 1 ? midW : sideW, LV_SIZE_CONTENT);
-      lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
-      lv_obj_set_flex_align(col, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-      lv_obj_set_style_pad_row(col, 4, 0);
-      lv_obj_remove_flag(col, LV_OBJ_FLAG_SCROLLABLE);
-      lv_obj_t* l = lv_label_create(col);
-      if (i != 1) {
-        lv_obj_set_style_pad_top(col, drop, 0);
-        lv_label_set_text(l, i == 0 ? t.done : t.next);
-        lv_obj_set_style_text_font(l, smallF, 0);
-        lv_obj_set_style_text_color(l, i == 0 ? green() : grey(), 0);
-        continue;
-      }
-      lv_label_set_text(l, t.target);
-      lv_obj_set_style_text_font(l, bigF, 0);
-      size_t used;
-      const char* pat = morseFromText(t.target, &used);
-      if (!pat || !t.hint || g_st.hint == 'O') continue;
-      if (g_st.hint == 'W') {
-        char r[40];
-        morseRhythm(pat, r, sizeof(r));
-        lv_obj_t* w = lv_label_create(col);
-        lv_obj_set_width(w, midW);
-        lv_label_set_long_mode(w, LV_LABEL_LONG_WRAP);
-        lv_obj_set_style_text_align(w, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_set_style_text_color(w, grey(), 0);
-        lv_label_set_text(w, r);
-      } else {
-        int unit = (midW - 4) / patUnits(pat);
-        bars(col, pat, unit > 6 ? 6 : unit < 1 ? 1 : unit);
-      }
-    }
+    streamDraw();
   } else if (n > 0) {
     int colW = (kW - 20) / n;
     if (colW > 80) colW = 80;
@@ -528,6 +584,7 @@ void build(const char* version) {
   lv_obj_set_flex_flow(g_tuRow, LV_FLEX_FLOW_ROW);
   lv_obj_set_flex_align(g_tuRow, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
   lv_obj_set_flex_grow(g_tuRow, 1);
+  lv_timer_create(onStreamTimer, 33, nullptr);
   g_tuSent = lv_label_create(p);
   lv_obj_set_style_text_font(g_tuSent, &lv_font_montserrat_28, 0);
   lv_label_set_text(g_tuSent, "");

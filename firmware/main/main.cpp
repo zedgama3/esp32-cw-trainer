@@ -1150,7 +1150,8 @@ void uiSync() {
     snprintf(u.target, sizeof(u.target), "%s", g_tutor.target());
     u.stream = g_tutor.stream();
     snprintf(u.next, sizeof(u.next), "%s", g_tutor.next());
-    snprintf(u.done, sizeof(u.done), "%s", g_tutor.cleared());
+    u.cleared = g_tutor.clearedCount();
+    u.streamMs = (uint16_t)g_tutor.streamMs();
     size_t n = 0;
     int first = g_tutor.sentCount() > 6 ? g_tutor.sentCount() - 6 : 0;  // the newest few: what fits on a line
     for (int i = first; i < g_tutor.sentCount() && n + 8 < sizeof(u.sent); i++)
