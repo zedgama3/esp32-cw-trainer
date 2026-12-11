@@ -42,6 +42,7 @@ struct UiTutor {
   char sent[40];    // what you sent, space separated
   char note[40];    // "Listen", "Your turn", "Once more", ...
   uint8_t good, total;  // recent rounds right / counted
+  uint16_t sessGood, sessTotal;  // the same since the tutor started
 };
 
 #ifdef BOARD_HAS_SCREEN

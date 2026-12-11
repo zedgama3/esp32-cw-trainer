@@ -148,6 +148,7 @@ void Tutor::start(uint32_t now) {
   round_ = 0;
   for (int i = 0; i < level_; i++) due_[i] = rand_() % (uint32_t)(kGapRounds[know(i)] + 1);
   res_n_ = res_i_ = 0;
+  sess_good_ = sess_n_ = 0;
   target_[0] = next_[0] = 0;
   cleared_n_ = 0;
   nextTarget(now);
@@ -184,7 +185,7 @@ char Tutor::pickOne(char avoid) {
 
 // Stream: the letter behind the head becomes the one to send, and another joins the end
 // of the line (never the same letter twice running). A new letter joins at the end and
-// is played when it reaches the head.
+// arrives at the head with its rhythm showing. Nothing is ever played in a stream.
 void Tutor::nextStream(uint32_t now, const char* note) {
   drill_ = false;
   char newest = kKochOrder[level_ - 1];
@@ -221,7 +222,7 @@ void Tutor::nextStream(uint32_t now, const char* note) {
   first_ok_ = 0;
   first_try_ = true;
   chars_ = 0;
-  beginAttempt(now, intro, intro, intro ? "New letter" : note ? note : "Send it");
+  beginAttempt(now, intro, false, intro ? "New letter" : note ? note : "Send it");
 }
 
 // How long a screen should take to move the line along by one letter: your own recent
@@ -343,7 +344,7 @@ void Tutor::playSound() {
 }
 
 // Help on request (a tap on the screen, or r): clears what you've sent so far and
-// shows the rhythm; asked again while it is showing, plays it.
+// shows the rhythm; asked again while it is showing, plays it (never in a stream).
 void Tutor::help(uint32_t now) {
   if (st_ != St::Listening) return;
   sent_n_ = 0;
@@ -356,8 +357,17 @@ void Tutor::help(uint32_t now) {
     printHint();
     return;
   }
+  if (stream_) return;  // sound in a stream is a distraction
   setNote("Listen");
   playSound();
+}
+
+// Shows the rhythm and changes nothing else (the watch: the stream's head has reached the end).
+void Tutor::showHint() {
+  if (st_ != St::Listening || hint_) return;
+  hint_ = true;
+  rev_++;
+  printHint();
 }
 
 void Tutor::skip(uint32_t now) {
@@ -480,6 +490,8 @@ void Tutor::countRound(bool clean) {
   res_[res_i_] = clean;
   res_i_ = (res_i_ + 1) % win;
   if (res_n_ < win) res_n_++;
+  sess_n_++;
+  if (clean) sess_good_++;
   if (!stream_) printf_("   Recent: %d/%d right without hints\n", recentGood(), res_n_);
 }
 

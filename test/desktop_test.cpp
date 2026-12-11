@@ -721,17 +721,15 @@ static void testTutor() {
   }
   CHECK(twice == 0 && broken == 0, "stream: never the same letter twice running, and the line comes in the order shown");
   CHECK(g_played.empty() && t7.level() == 3, "stream: nothing played, no new letter yet");
-  // 9 of the last 10 right first go: the new letter joins the end of the line, and is played when it reaches the head.
+  // 9 of the last 10 right first go: the new letter joins the end of the line, and has its rhythm showing when it reaches the head.
   for (int i = 0; i < 30 && t7.level() == 3; i++) tutorSend(t7, t7.target(), 3, now);
   CHECK(t7.level() == 4 && t7.next()[Tutor::kAhead - 1] == 'S' && g_played.empty() && t7.phase() == Tutor::Phase::Listening,
         "stream: the new letter joins the end of the line, not played yet (level %d, line %s)", t7.level(), t7.next());
   for (int i = 0; i < Tutor::kAhead - 1; i++) tutorSend(t7, t7.target(), 3, now);
   CHECK(g_played.empty() && t7.next()[0] == 'S', "stream: still not played while it is behind the head");
   tutorSend(t7, t7.target(), 3, now);
-  CHECK(std::string(t7.target()) == "S" && g_played == "S" && t7.phase() == Tutor::Phase::Playing && t7.hintShown(),
-        "stream: played with its rhythm when it reaches the head");
-  t7.onPlayDone(now);
-  g_played.clear();
+  CHECK(std::string(t7.target()) == "S" && g_played.empty() && t7.phase() == Tutor::Phase::Listening && t7.hintShown(),
+        "stream: its rhythm is showing when it reaches the head, and nothing is played");
   uint16_t before = t7.clearedCount();
   tutorSend(t7, "S", 3, now);
   CHECK(t7.clearedCount() == before + 1 && std::string(t7.target()) != "S", "stream: and it clears like any other");
@@ -757,8 +755,12 @@ static void testTutor() {
   t7.help(now);
   CHECK(t7.hintShown() && g_played.empty(), "stream: help shows the rhythm");
   t7.help(now);
-  CHECK(g_played == cur, "stream: help again plays it");
-  t7.onPlayDone(now);
+  CHECK(g_played.empty() && t7.phase() == Tutor::Phase::Listening, "stream: help again plays nothing");
+  tutorSend(t7, cur.c_str(), 3, now);
+  tutorSend(t7, "E", 3, now);
+  t7.showHint();
+  CHECK(t7.hintShown() && t7.sentCount() == 1 && g_played.empty(), "stream: the head at the end of the screen shows the rhythm and keeps what was sent");
+  tutorSend(t7, t7.target(), 3, now);
   before = t7.clearedCount();
   t7.skip(now);
   CHECK(t7.clearedCount() == before && t7.sentCount() == 0 && !t7.hintShown(), "stream: a skipped letter isn't counted as cleared");

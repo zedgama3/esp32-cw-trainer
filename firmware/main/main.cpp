@@ -1039,7 +1039,8 @@ void handleCommand(const char* line) {
       saveSettings();
       return;
     case 'r':
-      g_tutor.help(now);
+      if (v == 1) g_tutor.showHint();  // the watch: the stream's head has reached the end
+      else g_tutor.help(now);
       return;
     case 'a':
       if (v < 0 || v > 2) { report("a 0 = timed hints, a 1 = your own pace (no timed hints), a 2 = stream (one letter at a time, the next shown)"); return; }
@@ -1161,6 +1162,8 @@ void uiSync() {
   snprintf(u.note, sizeof(u.note), "%s", g_tutor.note());
   u.good = (uint8_t)g_tutor.recentGood();
   u.total = (uint8_t)g_tutor.recentTotal();
+  u.sessGood = (uint16_t)g_tutor.sessionGood();
+  u.sessTotal = (uint16_t)g_tutor.sessionTotal();
   uiTutor(u);
 }
 

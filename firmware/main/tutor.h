@@ -27,11 +27,11 @@
 //     the head and it clears at once (clearedCount()), the next becomes the head and
 //     another joins the end: no check, no pause, as fast as you like. Anything else
 //     sent (two letters run together included) leaves it where it is. Nothing is
-//     timed: no hint and no sound however long you are away (a stream is quick, so
-//     silence means you have left). Help is there when asked for, and the rhythm
-//     still appears quietly after a few misses. The spaced repetition is the same;
-//     the group size is not used; a new letter joins the end of the line and is
-//     played when it reaches the head. streamMs() is how long a screen should take
+//     timed and nothing is ever played (sound is a distraction here): the rhythm
+//     appears when asked for (help(), showHint(): the watch asks when the head
+//     reaches the end of the screen) and quietly after a few misses. The spaced repetition is the same;
+//     the group size is not used; a new letter joins the end of the line and
+//     reaches the head with its rhythm showing. streamMs() is how long a screen should take
 //     to move the line along by one letter: the rate you have been clearing them
 //     at, followed slowly, so the line settles to your pace without lurching.
 //     Letters count towards the next letter instead of groups (9 of the last 10 at
@@ -65,7 +65,8 @@ class Tutor {
   bool active() const { return st_ != St::Off; }
   void start(uint32_t now_ms);
   void stop();
-  void help(uint32_t now_ms);      // clears what you've sent and shows the rhythm; again -> plays it
+  void help(uint32_t now_ms);      // clears what you've sent and shows the rhythm; again -> plays it (not in a stream)
+  void showHint();                 // shows the rhythm, nothing else
 
   // false (default): hints and the sound come on a timer when you send nothing.
   // true: your own pace. Nothing is timed; help comes only from help() or after a miss.
@@ -113,6 +114,9 @@ class Tutor {
   bool hintShown() const { return hint_; }             // the rhythm is being shown for this attempt
   int recentGood() const;
   int recentTotal() const { return res_n_; }
+  // First attempts since start(): how many were right with no help, and how many there were.
+  int sessionGood() const { return sess_good_; }
+  int sessionTotal() const { return sess_n_; }
   uint16_t rev() const { return rev_; }                // changes whenever any of the above may have
 
  private:
@@ -177,6 +181,7 @@ class Tutor {
   int advance_ = 10;
   bool res_[kMaxAdvance] = {false};
   int res_n_ = 0, res_i_ = 0;
+  int sess_good_ = 0, sess_n_ = 0;
 
   void setNote(const char* s);
   bool last_ok_ = false;

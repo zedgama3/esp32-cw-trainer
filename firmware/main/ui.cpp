@@ -201,6 +201,40 @@ float g_strX = kStreamRight;   // head's centre
 uint16_t g_strCleared = 0;
 bool g_strOn = false;          // the labels above exist
 uint32_t g_strTick = 0;
+bool g_strAsked = false;       // the hint has been asked for, for this head
+
+// Your speed through the line, in wpm: a letter every 12000 / wpm ms is that speed sent
+// with standard spacing (10 dits a letter, as in PARIS).
+int streamWpm() { return g_tu.streamMs ? (12000 + g_tu.streamMs / 2) / g_tu.streamMs : 0; }
+
+// A bar along the bottom of the row: where your speed sits against the key's. The lighter
+// stretch is the range to hold (kSpeedLo to kSpeedHi % of the key's speed): left of it there
+// is room to go faster, right of it the letters are closer together than the key's speed
+// allows for. The marker is green inside it. Nothing here is red.
+const int kSpeedW = 200, kSpeedH = 8;
+const int kSpeedMax = 150;               // % of the key's speed at the bar's right end
+const int kSpeedLo = 80, kSpeedHi = 110;
+void speedBar(int pct) {
+  if (pct > kSpeedMax) pct = kSpeedMax;
+  auto rect = [](lv_obj_t* parent, int x, int w, lv_color_t c) {
+    lv_obj_t* o = lv_obj_create(parent);
+    lv_obj_remove_style_all(o);
+    lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(o, LV_OBJ_FLAG_IGNORE_LAYOUT);
+    lv_obj_set_size(o, w, kSpeedH);
+    lv_obj_set_style_radius(o, 3, 0);
+    lv_obj_set_style_bg_color(o, c, 0);
+    lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+    lv_obj_align(o, LV_ALIGN_BOTTOM_LEFT, x, 0);
+    return o;
+  };
+  int x0 = (kW - 20 - kSpeedW) / 2;  // the row is the page less its padding
+  rect(g_tuRow, x0, kSpeedW, lv_palette_darken(LV_PALETTE_GREY, 4));
+  rect(g_tuRow, x0 + kSpeedW * kSpeedLo / kSpeedMax, kSpeedW * (kSpeedHi - kSpeedLo) / kSpeedMax, lv_palette_darken(LV_PALETTE_GREY, 1));
+  const int mw = 6;
+  bool in = pct >= kSpeedLo && pct <= kSpeedHi;
+  rect(g_tuRow, x0 + (kSpeedW - mw) * pct / kSpeedMax, mw, in ? green() : lv_color_white());
+}
 
 void streamPlace() {
   int x = (int)g_strX;
@@ -217,6 +251,7 @@ void streamDraw() {
     g_strTick = lv_tick_get();
   }
   // Each letter cleared leaves the next one as the head, one place to the right.
+  if (!g_strOn || t.cleared != g_strCleared) g_strAsked = false;
   g_strX += (float)kStreamPitch * (uint16_t)(t.cleared - g_strCleared);
   g_strCleared = t.cleared;
   if (g_strX > kStreamOff) g_strX = kStreamOff;
@@ -258,6 +293,22 @@ void streamDraw() {
     }
     lv_obj_add_flag(g_strHint, LV_OBJ_FLAG_IGNORE_LAYOUT);
   }
+  // Under the line: the share of recent letters right first go (over the Pace window: at 90%
+  // the next letter is added), the same since the tutor started, and how many letters have
+  // been cleared since then. A share waits for kShareMin letters. They make way for the hint.
+  if (!g_strHint && (t.total || t.cleared)) {
+    const int kShareMin = 5;
+    lv_obj_t* l = lv_label_create(g_tuRow);
+    lv_obj_add_flag(l, LV_OBJ_FLAG_IGNORE_LAYOUT);
+    lv_obj_set_style_text_font(l, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_color(l, grey(), 0);
+    char recent[8] = "-", avg[16] = "";
+    if (t.total >= kShareMin) snprintf(recent, sizeof(recent), "%u%%", (unsigned)(t.good * 100 / t.total));
+    if (t.sessTotal >= kShareMin) snprintf(avg, sizeof(avg), "avg %u%%   ", (unsigned)(t.sessGood * 100u / t.sessTotal));
+    lv_label_set_text_fmt(l, "%s   %s" LV_SYMBOL_OK " %u", recent, avg, (unsigned)t.cleared);
+    lv_obj_align(l, LV_ALIGN_BOTTOM_MID, 0, -kSpeedH - 2);
+    speedBar(streamWpm() * 100 / (g_st.wpm ? g_st.wpm : 1));
+  }
   streamPlace();
 }
 
@@ -274,12 +325,18 @@ void onStreamTimer(lv_timer_t*) {
   g_strX -= gain * (float)kStreamPitch * (float)dt / (float)g_tu.streamMs;
   if (g_strX < kStreamLeft) g_strX = kStreamLeft;
   if ((int)g_strX != was) streamPlace();
+  // The head has reached the end and is waiting: time for its rhythm.
+  if (g_strX <= kStreamLeft && !g_tu.hint && !g_strAsked) {
+    g_strAsked = true;
+    send("r 1");
+  }
 }
 
 void tutorDraw() {
   const UiTutor& t = g_tu;
   if (t.phase == 0) lv_label_set_text(g_tuStatus, "");
-  else if (t.total) lv_label_set_text_fmt(g_tuStatus, "%u letters   %u/%u right", (unsigned)g_st.level, (unsigned)t.good, (unsigned)t.total);
+  else if (t.stream && t.cleared) lv_label_set_text_fmt(g_tuStatus, "%u letters   %d wpm", (unsigned)g_st.level, streamWpm());
+  else if (t.total && !t.stream) lv_label_set_text_fmt(g_tuStatus, "%u letters   %u/%u right", (unsigned)g_st.level, (unsigned)t.good, (unsigned)t.total);
   else lv_label_set_text_fmt(g_tuStatus, "%u letters", (unsigned)g_st.level);
 
   lv_obj_clean(g_tuRow);
