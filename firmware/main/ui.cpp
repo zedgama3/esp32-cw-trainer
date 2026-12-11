@@ -207,33 +207,54 @@ bool g_strAsked = false;       // the hint has been asked for, for this head
 // with standard spacing (10 dits a letter, as in PARIS).
 int streamWpm() { return g_tu.streamMs ? (12000 + g_tu.streamMs / 2) / g_tu.streamMs : 0; }
 
-// A bar along the bottom of the row: where your speed sits against the key's. The lighter
-// stretch is the range to hold (kSpeedLo to kSpeedHi % of the key's speed): left of it there
-// is room to go faster, right of it the letters are closer together than the key's speed
-// allows for. The marker is green inside it. Nothing here is red.
+// Two bars along the bottom of the row. Nothing here is red.
+// Speed: where your speed sits against the key's. The lighter stretch is the range to hold
+// (kSpeedLo to kSpeedHi % of the key's speed): left of it there is room to go faster, right
+// of it the letters are closer together than the key's speed allows for. The marker is
+// green inside it.
+// Progress, under it: how far the recent letters are towards the next letter being added
+// (9 in 10 of the Pace window right first go, and the window full). It empties when one is.
 const int kSpeedW = 200, kSpeedH = 8;
 const int kSpeedMax = 150;               // % of the key's speed at the bar's right end
 const int kSpeedLo = 80, kSpeedHi = 110;
-void speedBar(int pct) {
+const int kProgH = 5, kBarGap = 4;
+int g_barsH = 0;                         // height the bars take at the bottom of the row
+
+lv_obj_t* barRect(int x, int up, int w, int h, lv_color_t c) {
+  lv_obj_t* o = lv_obj_create(g_tuRow);
+  lv_obj_remove_style_all(o);
+  lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_flag(o, LV_OBJ_FLAG_IGNORE_LAYOUT);
+  lv_obj_set_size(o, w, h);
+  lv_obj_set_style_radius(o, h / 2, 0);
+  lv_obj_set_style_bg_color(o, c, 0);
+  lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+  lv_obj_align(o, LV_ALIGN_BOTTOM_LEFT, x, -up);
+  return o;
+}
+
+void streamBars() {
+  const UiTutor& t = g_tu;
+  const int x0 = (kW - 20 - kSpeedW) / 2;  // the row is the page less its padding
+  lv_color_t track = lv_palette_darken(LV_PALETTE_GREY, 4);
+  int up = 0;
+  if (g_st.advance) {  // letters are being added: progress to the next one
+    int win = g_st.advance, need = win * 9 / 10;
+    int w = kSpeedW * (t.good < need ? t.good : need) / need;
+    int full = kSpeedW * t.total / win;  // the window has to fill as well
+    if (w > full) w = full;
+    barRect(x0, 0, kSpeedW, kProgH, track);
+    if (w >= kProgH) barRect(x0, 0, w, kProgH, green());
+    up = kProgH + kBarGap;
+  }
+  int pct = streamWpm() * 100 / (g_st.wpm ? g_st.wpm : 1);
   if (pct > kSpeedMax) pct = kSpeedMax;
-  auto rect = [](lv_obj_t* parent, int x, int w, lv_color_t c) {
-    lv_obj_t* o = lv_obj_create(parent);
-    lv_obj_remove_style_all(o);
-    lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_flag(o, LV_OBJ_FLAG_IGNORE_LAYOUT);
-    lv_obj_set_size(o, w, kSpeedH);
-    lv_obj_set_style_radius(o, 3, 0);
-    lv_obj_set_style_bg_color(o, c, 0);
-    lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
-    lv_obj_align(o, LV_ALIGN_BOTTOM_LEFT, x, 0);
-    return o;
-  };
-  int x0 = (kW - 20 - kSpeedW) / 2;  // the row is the page less its padding
-  rect(g_tuRow, x0, kSpeedW, lv_palette_darken(LV_PALETTE_GREY, 4));
-  rect(g_tuRow, x0 + kSpeedW * kSpeedLo / kSpeedMax, kSpeedW * (kSpeedHi - kSpeedLo) / kSpeedMax, lv_palette_darken(LV_PALETTE_GREY, 1));
+  barRect(x0, up, kSpeedW, kSpeedH, track);
+  barRect(x0 + kSpeedW * kSpeedLo / kSpeedMax, up, kSpeedW * (kSpeedHi - kSpeedLo) / kSpeedMax, kSpeedH, lv_palette_darken(LV_PALETTE_GREY, 1));
   const int mw = 6;
   bool in = pct >= kSpeedLo && pct <= kSpeedHi;
-  rect(g_tuRow, x0 + (kSpeedW - mw) * pct / kSpeedMax, mw, in ? green() : lv_color_white());
+  barRect(x0 + (kSpeedW - mw) * pct / kSpeedMax, up, mw, kSpeedH, in ? green() : lv_color_white());
+  g_barsH = up + kSpeedH;
 }
 
 void streamPlace() {
@@ -306,8 +327,8 @@ void streamDraw() {
     if (t.total >= kShareMin) snprintf(recent, sizeof(recent), "%u%%", (unsigned)(t.good * 100 / t.total));
     if (t.sessTotal >= kShareMin) snprintf(avg, sizeof(avg), "avg %u%%   ", (unsigned)(t.sessGood * 100u / t.sessTotal));
     lv_label_set_text_fmt(l, "%s   %s" LV_SYMBOL_OK " %u", recent, avg, (unsigned)t.cleared);
-    lv_obj_align(l, LV_ALIGN_BOTTOM_MID, 0, -kSpeedH - 2);
-    speedBar(streamWpm() * 100 / (g_st.wpm ? g_st.wpm : 1));
+    streamBars();
+    lv_obj_align(l, LV_ALIGN_BOTTOM_MID, 0, -g_barsH);
   }
   streamPlace();
 }
