@@ -94,6 +94,13 @@ void Tutor::setAdvance(int n) {
   rev_++;
 }
 
+void Tutor::setStream(bool on) {
+  if (on == stream_) return;
+  stream_ = on;
+  res_n_ = res_i_ = 0;  // letters are counted instead of groups: the count starts again
+  rev_++;
+}
+
 void Tutor::setGroup(int g) {
   if (g < 1) g = 1;
   if (g > kMaxGroup) g = kMaxGroup;
@@ -119,8 +126,9 @@ int Tutor::indexOf(char c) {
 }
 
 void Tutor::start(uint32_t now) {
-  printf_("\n=== Tutor: level %d of %d. Send the letters shown. "
-          "r = hear it, n = skip, q = quit ===\n", level_, maxLevel());
+  printf_("\n=== Tutor: level %d of %d. %s "
+          "r = hear it, n = skip, q = quit ===\n", level_, maxLevel(),
+          stream_ ? "Send each letter as it comes up; the next one is shown." : "Send the letters shown.");
   if (level_ <= 6) {
     printf_("Letters so far:");
     for (int i = 0; i < level_; i++) {
@@ -136,6 +144,8 @@ void Tutor::start(uint32_t now) {
   round_ = 0;
   for (int i = 0; i < level_; i++) due_[i] = rand_() % (uint32_t)(kGapRounds[know(i)] + 1);
   res_n_ = res_i_ = 0;
+  target_[0] = next_[0] = cleared_[0] = 0;
+  next_intro_ = false;
   nextTarget(now);
 }
 
@@ -154,7 +164,58 @@ void Tutor::introduce() {
   intro_sound_ = true;
 }
 
+// The letter most overdue (a little shuffled), other than `avoid`.
+char Tutor::pickOne(char avoid) {
+  int best = -1;
+  int32_t best_score = INT32_MAX;
+  for (int k = 0; k < level_; k++) {
+    if (kKochOrder[k] == avoid) continue;
+    int32_t score = (int32_t)(due_[k] - round_) + (int32_t)(rand_() % 3);
+    if (score < best_score) { best_score = score; best = k; }
+  }
+  if (best < 0) best = 0;
+  due_[best] = round_ + 3;  // until its result says otherwise
+  return kKochOrder[best];
+}
+
+// Stream: the letter shown as next becomes the one to send, and another is picked to
+// follow it (never the same letter twice running). A new letter is first seen as the
+// next one, and is played when its turn comes.
+void Tutor::nextStream(uint32_t now, const char* note) {
+  drill_ = false;
+  char newest = kKochOrder[level_ - 1];
+  char cur;
+  bool intro;
+  if (next_[0]) {
+    cur = next_[0];
+    intro = next_intro_;
+  } else {  // starting: a new letter goes first
+    intro = intro_sound_;
+    intro_sound_ = false;
+    cur = intro ? newest : pickOne(0);
+  }
+  intro_left_ = 0;
+  target_[0] = cur;
+  target_[1] = 0;
+  n_ = 1;
+  is_intro_ = intro;
+  round_++;
+  next_intro_ = intro_sound_;
+  intro_sound_ = false;
+  next_[0] = next_intro_ ? newest : pickOne(cur);
+  first_ok_ = 0;
+  first_try_ = true;
+  chars_ = 0;
+  beginAttempt(now, intro, intro, intro ? "New letter" : note ? note : "Send it");
+}
+
 void Tutor::nextTarget(uint32_t now) {
+  if (stream_) {
+    cleared_[0] = 0;  // skipped or just started: nothing was cleared
+    nextStream(now, nullptr);
+    return;
+  }
+  next_[0] = cleared_[0] = 0;
   drill_ = false;
   char newest = kKochOrder[level_ - 1];
   if (intro_left_ > 0) {
@@ -241,6 +302,7 @@ void Tutor::beginAttempt(uint32_t now, bool hint_now, bool sound_now, const char
 
   printf_("\nSend:");
   for (int i = 0; i < n_; i++) printf_(" %c", target_[i]);
+  if (stream_ && next_[0]) printf_("   (next: %s)", next_);
   printf_("\n");
   setNote(note);
   if (sound_now) {
@@ -329,7 +391,8 @@ void Tutor::onChar(const char* text, const char* pattern, float gap, uint32_t no
     tail = s.text[0] == target_[i] && s.text[1] == 0;
   }
   if (tail) {
-    check(now, true);
+    if (stream_) streamHit(now);
+    else check(now, true);
   } else if (attempt_chars_ >= kStruggle * n_) {  // having trouble: make it easier, quietly
     int missing = -1;  // a letter of the group that hasn't been sent at all
     for (int i = n_ - 1; i >= 0; i--) if (!(hits_ & (1u << i))) missing = i;
@@ -392,11 +455,39 @@ void Tutor::afterPause(uint32_t now) {
 
 // One more round in the count towards the next letter (clean: right first go, no help).
 void Tutor::countRound(bool clean) {
-  int window = advance_ ? advance_ : 10;  // with adding letters off, still show the last 10
+  int win = advance_ ? advance_ : 10;  // with adding letters off, still show the last 10
   res_[res_i_] = clean;
-  res_i_ = (res_i_ + 1) % window;
-  if (res_n_ < window) res_n_++;
-  printf_("   Recent: %d/%d right without hints\n", recentGood(), res_n_);
+  res_i_ = (res_i_ + 1) % win;
+  if (res_n_ < win) res_n_++;
+  if (!stream_) printf_("   Recent: %d/%d right without hints\n", recentGood(), res_n_);
+}
+
+// Counts a first attempt and adds the next letter when enough of the recent ones were
+// clean (9 in 10) and no letter is still going wrong. True if a letter was added.
+bool Tutor::countFirstGo(bool clean) {
+  countRound(clean);
+  int win = advance_ ? advance_ : 10;
+  bool any_weak = false;  // a letter still going wrong: work on that before adding another
+  for (int i = 0; i < level_; i++) any_weak = any_weak || weak(i);
+  if (!(clean && !any_weak && advance_ && res_n_ == win && recentGood() >= win * 9 / 10 && level_ < maxLevel())) return false;
+  level_++;
+  res_n_ = res_i_ = 0;
+  printf_("\n*** Level up! %d letters. ***\n", level_);
+  introduce();
+  return true;
+}
+
+// Stream: the letter was sent. It clears and the next one is up at once: no check to wait for.
+void Tutor::streamHit(uint32_t now) {
+  bool clean = first_try_ && chars_ == 1 && !hint_ && sounds_ == 0;
+  bool levelUp = false;
+  if (first_try_) {
+    recordLetters(true);
+    if (!is_intro_) levelUp = countFirstGo(clean);
+  }
+  cleared_[0] = target_[0];
+  cleared_[1] = 0;
+  nextStream(now, levelUp ? "Level up!" : nullptr);
 }
 
 // Each letter's own record, from the first go at this target (silently: nothing is shown).
@@ -448,20 +539,9 @@ void Tutor::check(uint32_t now, bool full) {
   if (first_try_) recordLetters(full);
   uint32_t pause = full ? kPauseMs : kPartPauseMs;
   bool levelUp = false;
-  if (!is_intro_ && first_try_) {
-    countRound(clean);
-    int window = advance_ ? advance_ : 10;
-    int good = recentGood();
-    bool any_weak = false;  // a letter still going wrong: work on that before adding another
-    for (int i = 0; i < level_; i++) any_weak = any_weak || weak(i);
-    if (clean && !any_weak && advance_ && res_n_ == window && good >= window * 9 / 10 && level_ < maxLevel()) {
-      level_++;
-      res_n_ = res_i_ = 0;
-      printf_("\n*** Level up! %d letters. ***\n", level_);
-      levelUp = true;
-      introduce();
-      pause = 2 * kPauseMs;
-    }
+  if (!is_intro_ && first_try_ && countFirstGo(clean)) {
+    levelUp = true;
+    pause = 2 * kPauseMs;
   }
   first_try_ = false;
   last_ok_ = full;

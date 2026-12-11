@@ -21,7 +21,7 @@ struct UiState {
   char mode;        // 'A', 'B', 'S'
   bool swap;
   char hint;        // how the tutor's rhythm hint is drawn: 'B' bars, 'W' words, 'O' never
-  bool pace;        // tutor at your own pace (no timed hints)
+  uint8_t pace;     // tutor mode: 0 timed hints, 1 your own pace, 2 stream
   uint8_t level;
   uint8_t group;
   uint8_t advance;  // first attempts looked at before a letter is added (0 = never added)
@@ -35,6 +35,9 @@ struct UiTutor {
   uint8_t hits;     // bit i: letter i of the target has been sent (drawn green)
   bool hint;        // show the rhythm under the letters (the tutor decides when)
   char target[8];   // letters to send back
+  bool stream;      // one letter at a time: the one just cleared on its left, the next one on its right
+  char next[2];
+  char done[2];
   char sent[40];    // what you sent, space separated
   char note[40];    // "Listen", "Your turn", "Once more", ...
   uint8_t good, total;  // recent rounds right / counted

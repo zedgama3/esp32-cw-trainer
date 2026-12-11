@@ -89,7 +89,7 @@ struct Settings {
   bool json;
   uint8_t fsend;   // Farnsworth overall WPM expected in your sending (used when !flink)
   bool flink;      // sending uses the same Farnsworth as playback
-  bool pace;       // tutor at your own pace: no timed hints
+  uint8_t pace;    // tutor: 0 timed hints, 1 your own pace (no timed hints), 2 stream (one letter, the next shown)
   char hint;       // screen only: rhythm under the tutor's letters, 'B' bars, 'W' words, 'O' off
   uint8_t sleep;   // the watch: minutes without use before it turns off (0 = never)
   uint8_t sp;      // Iambic B switchpoint, % of a dit (0 = standard B)
@@ -538,8 +538,9 @@ void loadSettings() {
   if (nvs_get_u8(g_nvs, "json", &u8) == ESP_OK) g_cfg.json = u8;
   if (nvs_get_u8(g_nvs, "fsendw", &u8) == ESP_OK && u8 <= MAX_WPM) g_cfg.fsend = u8;
   if (nvs_get_u8(g_nvs, "flink", &u8) == ESP_OK) g_cfg.flink = u8;
-  if (nvs_get_u8(g_nvs, "pace", &u8) == ESP_OK) g_cfg.pace = u8;
-  g_tutor.setOwnPace(g_cfg.pace);
+  if (nvs_get_u8(g_nvs, "pace", &u8) == ESP_OK) g_cfg.pace = u8 <= 2 ? u8 : 0;
+  g_tutor.setOwnPace(g_cfg.pace == 1);
+  g_tutor.setStream(g_cfg.pace == 2);
   if (nvs_get_u8(g_nvs, "hint", &u8) == ESP_OK && (u8 == 'B' || u8 == 'W' || u8 == 'O')) g_cfg.hint = (char)u8;
   if (nvs_get_u8(g_nvs, "sleep", &u8) == ESP_OK && u8 <= MAX_SLEEP_MIN) g_cfg.sleep = u8;
   if (nvs_get_u8(g_nvs, "swpt", &u8) == ESP_OK && u8 <= 100) g_cfg.sp = u8;
@@ -1041,9 +1042,13 @@ void handleCommand(const char* line) {
       g_tutor.help(now);
       return;
     case 'a':
-      if (v != 0 && v != 1) { report("a 1 = tutor at your own pace (no timed hints), a 0 = timed hints"); return; }
-      g_cfg.pace = v == 1;
-      g_tutor.setOwnPace(g_cfg.pace);
+      if (v < 0 || v > 2) { report("a 0 = timed hints, a 1 = your own pace (no timed hints), a 2 = stream (one letter at a time, the next shown)"); return; }
+      g_cfg.pace = (uint8_t)v;
+      g_tutor.setOwnPace(v == 1);
+      if (g_tutor.stream() != (v == 2)) {
+        g_tutor.setStream(v == 2);
+        if (g_tutor.active()) { stopPlayback(); g_tutor.start(now); }
+      }
       break;
     case 'n':
       g_tutor.skip(now);
@@ -1091,7 +1096,7 @@ void handleCommand(const char* line) {
       if (g_web) { report("unknown command"); return; }
       outf("\nCommands: w <wpm>, f <wpm> (Farnsworth), k <wpm>|= (sending Farnsworth, = links to f), p <hz>, m a|b|s, y <0-100> (Iambic B switchpoint), x (swap), j (JSON), h b|w|o (screen hints), t (buzzer test),\n"
              "          z (self-test), z b <seconds> [seed] (random Iambic B test),\n"
-             "          e (tutor), r (hint, again = hear it), n (skip), q (quit tutor), a 1|0 (own pace), l <level>, g <group>, d <n> (rounds before a new letter, 0 = never),\n"
+             "          e (tutor), r (hint, again = hear it), n (skip), q (quit tutor), a 0|1|2 (timed, own pace, stream), l <level>, g <group>, d <n> (rounds before a new letter, 0 = never),\n"
              "          s <text> (play), o 1|0 (web mode), i <min> (the watch: turn off when not used, 0 = never), b (the watch: battery), ?\n");
       return;
   }
@@ -1143,6 +1148,9 @@ void uiSync() {
   u.hint = g_tutor.hintShown();
   if (g_tutor.active()) {
     snprintf(u.target, sizeof(u.target), "%s", g_tutor.target());
+    u.stream = g_tutor.stream();
+    snprintf(u.next, sizeof(u.next), "%s", g_tutor.next());
+    snprintf(u.done, sizeof(u.done), "%s", g_tutor.cleared());
     size_t n = 0;
     int first = g_tutor.sentCount() > 6 ? g_tutor.sentCount() - 6 : 0;  // the newest few: what fits on a line
     for (int i = first; i < g_tutor.sentCount() && n + 8 < sizeof(u.sent); i++)

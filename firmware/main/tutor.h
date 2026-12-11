@@ -23,6 +23,14 @@
 //     Once you have sent anything for a group it is never played unless you ask
 //     (help()); the rhythm appears by itself after a few groups' worth of letters.
 //   - At your own pace (setOwnPace) nothing is timed at all.
+//   - Stream (setStream): one letter at a time with the one after it shown (next()).
+//     Send the letter and it clears at once (cleared()), the next takes its place and
+//     another appears: no check, no pause, as fast as you like. Anything else sent
+//     (two letters run together included) leaves it where it is. Help, the timed
+//     hints and the spaced repetition are the same; the group size is not used, and
+//     a new letter is first seen as the next one, then played when its turn comes.
+//     Letters count towards the next letter instead of groups (9 of the last 10 at
+//     the default, as set by setAdvance).
 //   - Which letters come up is spaced repetition (Leitner boxes, counted in rounds):
 //     each letter has a box, know() 0..5. Right first go with no help -> up a box,
 //     and it comes back after a longer gap (2, 3, 5, 8, 12, 18 rounds). Wrong first
@@ -63,6 +71,9 @@ class Tutor {
   void setAdvance(int n);
   int advance() const { return advance_; }
   bool ownPace() const { return own_pace_; }
+  // Stream: one letter at a time, the next one shown. Call start() again if the tutor is running.
+  void setStream(bool on);
+  bool stream() const { return stream_; }
   void skip(uint32_t now_ms);
 
   // Events
@@ -85,6 +96,8 @@ class Tutor {
   enum class Phase : uint8_t { Off, Playing, Listening, Result };
   Phase phase() const;
   const char* target() const { return target_; }      // letters to send back
+  const char* next() const { return next_; }          // stream: the letter after this one ("" otherwise)
+  const char* cleared() const { return cleared_; }    // stream: the letter just sent and cleared ("" if none)
   int sentCount() const { return sent_n_; }
   const char* sentText(int i) const { return sent_[i].text; }
   bool lastOk() const { return last_ok_; }             // Result: sent as the group (false: all its letters, so once more)
@@ -104,6 +117,10 @@ class Tutor {
   uint32_t rand_();
   void introduce();
   void nextTarget(uint32_t now);
+  void nextStream(uint32_t now, const char* note);
+  char pickOne(char avoid);
+  bool countFirstGo(bool clean);
+  void streamHit(uint32_t now);
   static int indexOf(char c);
   bool allHit() const;
   void recordLetters(bool full);
@@ -138,6 +155,10 @@ class Tutor {
   int sounds_ = 0;
   bool first_try_ = true, intro_sound_ = false;
   bool own_pace_ = false;
+  bool stream_ = false;
+  char next_[2] = {0};                 // stream: the letter shown as coming next
+  bool next_intro_ = false;            // ...and it is a new letter, to be played when its turn comes
+  char cleared_[2] = {0};              // stream: the letter just cleared
   bool drill_ = false;                 // on one letter of a group that wasn't coming; the group returns after it
   char group_save_[kMaxGroup + 1] = {0};
   uint8_t know_[kMaxLetters] = {0};

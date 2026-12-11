@@ -51,7 +51,7 @@ lv_obj_t* g_tuStatus;
 lv_obj_t* g_tuRow;    // one column per target letter: the letter, its rhythm under it
 lv_obj_t* g_tuSent;
 lv_obj_t* g_tuNote;
-lv_obj_t* g_paceLbl;  // Mode button: timed hints or your own pace
+lv_obj_t* g_paceLbl;  // Mode button: timed hints, your own pace, or the stream
 
 // Decode page
 const size_t kDecMax = 240;
@@ -187,7 +187,51 @@ void tutorDraw() {
 
   lv_obj_clean(g_tuRow);
   int n = (int)strlen(t.target);
-  if (n > 0) {
+  lv_obj_set_flex_align(g_tuRow, LV_FLEX_ALIGN_CENTER, t.stream ? LV_FLEX_ALIGN_START : LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  if (n > 0 && t.stream) {
+    // Stream: the letter to send in the middle, the one just cleared small and green on its
+    // left, the one coming next smaller and grey on its right. The middle one never moves.
+    const int sideW = 56, midW = 100;
+    const lv_font_t* bigF = &lv_font_montserrat_48;
+    const lv_font_t* smallF = &lv_font_montserrat_28;
+    int drop = (lv_font_get_line_height(bigF) - lv_font_get_line_height(smallF)) / 2;  // level with the middle of the big letter
+    for (int i = 0; i < 3; i++) {
+      lv_obj_t* col = lv_obj_create(g_tuRow);
+      lv_obj_remove_style_all(col);
+      lv_obj_remove_flag(col, LV_OBJ_FLAG_CLICKABLE);
+      lv_obj_set_size(col, i == 1 ? midW : sideW, LV_SIZE_CONTENT);
+      lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+      lv_obj_set_flex_align(col, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+      lv_obj_set_style_pad_row(col, 4, 0);
+      lv_obj_remove_flag(col, LV_OBJ_FLAG_SCROLLABLE);
+      lv_obj_t* l = lv_label_create(col);
+      if (i != 1) {
+        lv_obj_set_style_pad_top(col, drop, 0);
+        lv_label_set_text(l, i == 0 ? t.done : t.next);
+        lv_obj_set_style_text_font(l, smallF, 0);
+        lv_obj_set_style_text_color(l, i == 0 ? green() : grey(), 0);
+        continue;
+      }
+      lv_label_set_text(l, t.target);
+      lv_obj_set_style_text_font(l, bigF, 0);
+      size_t used;
+      const char* pat = morseFromText(t.target, &used);
+      if (!pat || !t.hint || g_st.hint == 'O') continue;
+      if (g_st.hint == 'W') {
+        char r[40];
+        morseRhythm(pat, r, sizeof(r));
+        lv_obj_t* w = lv_label_create(col);
+        lv_obj_set_width(w, midW);
+        lv_label_set_long_mode(w, LV_LABEL_LONG_WRAP);
+        lv_obj_set_style_text_align(w, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_text_color(w, grey(), 0);
+        lv_label_set_text(w, r);
+      } else {
+        int unit = (midW - 4) / patUnits(pat);
+        bars(col, pat, unit > 6 ? 6 : unit < 1 ? 1 : unit);
+      }
+    }
+  } else if (n > 0) {
     int colW = (kW - 20) / n;
     if (colW > 80) colW = 80;
     // One bar size for the whole group, so the longest letter still fits its column.
@@ -278,7 +322,7 @@ void onGesture(lv_event_t*) {
 
 // A tap anywhere on the tutor page that isn't a button: clear what's been sent and show the hint (again: play it).
 void onTutorTap(lv_event_t*) { send("r"); }
-void onPace(lv_event_t*) { send(g_st.pace ? "a 0" : "a 1"); }
+void onPace(lv_event_t*) { send("a %d", (g_st.pace + 1) % 3); }  // timed -> my pace -> stream
 void onSkip(lv_event_t*) { send("n"); }
 // A tap near the tutor's two buttons but not on one (between them, above, or out to the screen's edges)
 // counts as the nearer button: a near miss must not fall through to the page and ask for help instead.
@@ -551,7 +595,7 @@ void settingsDraw() {
   else lv_label_set_text(g_rowVal[RowSleep], "off");
   if (g_st.sp) lv_label_set_text_fmt(g_rowVal[RowSwitch], "%u%%", (unsigned)g_st.sp);
   else lv_label_set_text(g_rowVal[RowSwitch], "std");
-  lv_label_set_text(g_paceLbl, g_st.pace ? "My pace" : "Timed");
+  lv_label_set_text(g_paceLbl, g_st.pace == 2 ? "Stream" : g_st.pace == 1 ? "My pace" : "Timed");
   lv_label_set_text_fmt(g_hintLbl, "Hints: %s", g_st.hint == 'W' ? "words" : g_st.hint == 'O' ? "off" : "bars");
   lv_label_set_text_fmt(g_modeLbl, "Key: %s", g_st.mode == 'A' ? "Iambic A" : g_st.mode == 'S' ? "Straight" : "Iambic B");
   lv_label_set_text_fmt(g_swapLbl, "Paddles: %s", g_st.swap ? "swapped" : "normal");

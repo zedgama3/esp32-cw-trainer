@@ -689,6 +689,60 @@ static void testTutor() {
   CHECK(t6.level() == 2 && t6.recentTotal() == 10, "advance 0: no letter added (level %d)", t6.level());
   t6.setAdvance(5);
   CHECK(t6.advance() == 10 && t6.recentTotal() == 0, "advance is at least 10; changing it restarts the count");
+
+  // Stream: one letter at a time with the next one shown; sending it clears it at once.
+  Tutor t7;
+  t7.begin(tPrint, tPlay, 99);
+  t7.setLevel(3);
+  for (int i = 0; i < 3; i++) t7.setKnow(i, 2);
+  t7.setStream(true);
+  now += 5000;
+  g_played.clear();
+  t7.start(now);
+  std::string cur = t7.target(), nxt = t7.next();
+  CHECK(cur.size() == 1 && nxt.size() == 1 && cur != nxt && t7.phase() == Tutor::Phase::Listening,
+        "stream: one letter to send and a different one after it (%s, %s)", cur.c_str(), nxt.c_str());
+  tutorSend(t7, nxt, 3, now);  // the next letter sent early: not what is being asked for
+  CHECK(cur == t7.target() && t7.sentCount() == 1 && t7.phase() == Tutor::Phase::Listening, "stream: another letter leaves it where it is");
+  t7.onChar("#", "-.---", 3, now);  // two letters run together decode as something else
+  CHECK(cur == t7.target() && nxt == t7.next(), "stream: letters run together clear nothing");
+  tutorSend(t7, cur, 3, now);
+  CHECK(nxt == t7.target() && cur == t7.cleared() && t7.sentCount() == 0 && t7.phase() == Tutor::Phase::Listening,
+        "stream: sent, so it clears and the next is up at once");
+  CHECK(t7.recentTotal() == 1 && t7.recentGood() == 0, "stream: that one wasn't right first go");
+  int twice = 0, broken = 0;
+  for (int i = 0; i < 8; i++) {
+    cur = t7.target(); nxt = t7.next();
+    if (cur == nxt) twice++;
+    tutorSend(t7, cur, 3, now);
+    if (nxt != t7.target()) broken++;
+  }
+  CHECK(twice == 0 && broken == 0, "stream: never the same letter twice running, and the one shown is the one that comes");
+  CHECK(g_played.empty() && t7.level() == 3, "stream: nothing played, no new letter yet");
+  // 9 of the last 10 right first go: the new letter shows as the next one, and is played when its turn comes.
+  for (int i = 0; i < 30 && t7.level() == 3; i++) tutorSend(t7, t7.target(), 3, now);
+  CHECK(t7.level() == 4 && std::string(t7.next()) == "S" && g_played.empty() && t7.phase() == Tutor::Phase::Listening,
+        "stream: the new letter is shown as next, not played yet (level %d, next %s)", t7.level(), t7.next());
+  tutorSend(t7, t7.target(), 3, now);
+  CHECK(std::string(t7.target()) == "S" && g_played == "S" && t7.phase() == Tutor::Phase::Playing && t7.hintShown(),
+        "stream: played with its rhythm when its turn comes");
+  t7.onPlayDone(now);
+  g_played.clear();
+  tutorSend(t7, "S", 3, now);
+  CHECK(std::string(t7.cleared()) == "S" && std::string(t7.target()) != "S", "stream: and it clears like any other");
+  // Nothing sent: the rhythm, then the sound, as in the other modes.
+  cur = t7.target();
+  for (int i = 0; i < 30 && !t7.hintShown(); i++) { now += 1000; t7.update(now); }
+  CHECK(t7.hintShown() && g_played.empty(), "stream: idle, the rhythm appears first");
+  for (int i = 0; i < 30 && g_played.empty(); i++) { now += 1000; t7.update(now); }
+  CHECK(g_played == cur, "stream: then it is played");
+  t7.onPlayDone(now);
+  t7.skip(now);
+  CHECK(std::string(t7.cleared()).empty() && t7.sentCount() == 0, "stream: a skipped letter isn't shown as cleared");
+  // Back to groups: no next letter.
+  t7.setStream(false);
+  t7.start(now);
+  CHECK(std::string(t7.next()).empty() && std::string(t7.cleared()).empty(), "groups: no next letter");
 }
 
 // ---------- self-test scripts ----------
