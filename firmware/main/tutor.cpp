@@ -222,7 +222,7 @@ void Tutor::nextStream(uint32_t now, const char* note) {
   first_ok_ = 0;
   first_try_ = true;
   chars_ = 0;
-  beginAttempt(now, intro, false, intro ? "New letter" : note ? note : "Send it");
+  beginAttempt(now, intro, false, intro ? "New letter" : note ? note : "");  // nothing to say otherwise: the line is the prompt
 }
 
 // How long a screen should take to move the line along by one letter: your own recent
@@ -353,7 +353,7 @@ void Tutor::help(uint32_t now) {
   listen_t_ = now;
   if (!hint_) {
     hint_ = true;
-    setNote("Send it");
+    if (!stream_) setNote("Send it");
     printHint();
     return;
   }

@@ -218,7 +218,12 @@ const int kSpeedW = 200, kSpeedH = 8;
 const int kSpeedMax = 150;               // % of the key's speed at the bar's right end
 const int kSpeedLo = 80, kSpeedHi = 110;
 const int kProgH = 5, kBarGap = 4;
-int g_barsH = 0;                         // height the bars take at the bottom of the row
+
+// Height of the row's bottom part: the bars and the line of figures over them. It is kept
+// free whether or not they are drawn yet, so nothing moves when they or the hint appear.
+int streamBarsH() { return (g_st.advance ? kProgH + kBarGap : 0) + kSpeedH; }
+const int kFigGap = 4;  // between the bars and the figures
+int streamFootH() { return streamBarsH() + kFigGap + lv_font_get_line_height(&lv_font_montserrat_20); }
 
 lv_obj_t* barRect(int x, int up, int w, int h, lv_color_t c) {
   lv_obj_t* o = lv_obj_create(g_tuRow);
@@ -254,14 +259,24 @@ void streamBars() {
   const int mw = 6;
   bool in = pct >= kSpeedLo && pct <= kSpeedHi;
   barRect(x0 + (kSpeedW - mw) * pct / kSpeedMax, up, mw, kSpeedH, in ? green() : lv_color_white());
-  g_barsH = up + kSpeedH;
 }
 
+// From the bottom of the row up: the bars, the figures, the head's rhythm (when shown), the
+// letters. Each has its own place, so the figures stay up while the line waits with its hint.
 void streamPlace() {
   int x = (int)g_strX;
-  for (int i = 0; i < kStreamN; i++)
-    if (g_strLbl[i]) lv_obj_align(g_strLbl[i], LV_ALIGN_LEFT_MID, x + i * kStreamPitch - kStreamPitch / 2, -14);
-  if (g_strHint) lv_obj_align(g_strHint, LV_ALIGN_LEFT_MID, x - g_strHintW / 2, 26);
+  const int foot = streamFootH();
+  const int headH = lv_font_get_line_height(&lv_font_montserrat_48);
+  for (int i = 0; i < kStreamN; i++) {
+    if (!g_strLbl[i]) continue;
+    int h = lv_font_get_line_height(i == 0 ? &lv_font_montserrat_48 : &lv_font_montserrat_28);
+    lv_obj_align(g_strLbl[i], LV_ALIGN_BOTTOM_LEFT, x + i * kStreamPitch - kStreamPitch / 2, -(foot + 21 + (headH - h) / 2));
+  }
+  if (g_strHint) {
+    int hx = x - g_strHintW / 2;
+    if (hx < 0) hx = 0;  // a long rhythm in words stays on the screen
+    lv_obj_align(g_strHint, LV_ALIGN_BOTTOM_LEFT, hx, -(foot + (g_st.hint == 'W' ? 7 : 10)));
+  }
 }
 
 void streamDraw() {
@@ -297,13 +312,11 @@ void streamDraw() {
     if (g_st.hint == 'W') {
       char r[40];
       morseRhythm(pat, r, sizeof(r));
-      g_strHintW = 2 * kStreamLeft;
-      g_strHint = lv_label_create(g_tuRow);
-      lv_obj_set_width(g_strHint, g_strHintW);
-      lv_label_set_long_mode(g_strHint, LV_LABEL_LONG_WRAP);
-      lv_obj_set_style_text_align(g_strHint, LV_TEXT_ALIGN_CENTER, 0);
+      g_strHint = lv_label_create(g_tuRow);  // one line: there is no room to wrap
       lv_obj_set_style_text_color(g_strHint, grey(), 0);
       lv_label_set_text(g_strHint, r);
+      lv_obj_update_layout(g_strHint);
+      g_strHintW = lv_obj_get_width(g_strHint);
     } else {
       int units = patUnits(pat);
       int unit = 2 * kStreamLeft / units;
@@ -316,8 +329,9 @@ void streamDraw() {
   }
   // Under the line: the share of recent letters right first go (over the Pace window: at 90%
   // the next letter is added), the same since the tutor started, and how many letters have
-  // been cleared since then. A share waits for kShareMin letters. They make way for the hint.
-  if (!g_strHint && (t.total || t.cleared)) {
+  // been cleared since then. A share waits for kShareMin letters. They stay up with the hint,
+  // so they can be read while the line waits.
+  if (t.total || t.cleared) {
     const int kShareMin = 5;
     lv_obj_t* l = lv_label_create(g_tuRow);
     lv_obj_add_flag(l, LV_OBJ_FLAG_IGNORE_LAYOUT);
@@ -328,7 +342,7 @@ void streamDraw() {
     if (t.sessTotal >= kShareMin) snprintf(avg, sizeof(avg), "avg %u%%   ", (unsigned)(t.sessGood * 100u / t.sessTotal));
     lv_label_set_text_fmt(l, "%s   %s" LV_SYMBOL_OK " %u", recent, avg, (unsigned)t.cleared);
     streamBars();
-    lv_obj_align(l, LV_ALIGN_BOTTOM_MID, 0, -g_barsH);
+    lv_obj_align(l, LV_ALIGN_BOTTOM_MID, 0, -(streamBarsH() + kFigGap));
   }
   streamPlace();
 }
@@ -418,9 +432,14 @@ void tutorDraw() {
 
   // The full check takes the place of what you sent; the smaller one (all the letters, so the
   // same group once more) goes in the note line and what you sent stays up.
+  // A stream has no note line, which leaves the row more room: its two notes ("New letter",
+  // "Level up!") go where what you sent goes, until something is sent.
+  bool noteUp = t.stream && t.phase && !t.sent[0] && t.note[0];
+  if (t.stream && t.phase) lv_obj_add_flag(g_tuNote, LV_OBJ_FLAG_HIDDEN);
+  else lv_obj_remove_flag(g_tuNote, LV_OBJ_FLAG_HIDDEN);
   if (t.phase == 3 && t.ok) lv_label_set_text(g_tuSent, LV_SYMBOL_OK);
-  else lv_label_set_text(g_tuSent, t.sent);
-  lv_obj_set_style_text_color(g_tuSent, t.phase == 3 && t.ok ? green() : lv_color_white(), 0);
+  else lv_label_set_text(g_tuSent, noteUp ? t.note : t.sent);
+  lv_obj_set_style_text_color(g_tuSent, t.phase == 3 && t.ok ? green() : noteUp ? grey() : lv_color_white(), 0);
   if (t.phase == 3 && !t.ok) lv_label_set_text_fmt(g_tuNote, LV_SYMBOL_OK " %s", t.note);
   else lv_label_set_text(g_tuNote, t.note);
   lv_obj_set_style_text_color(g_tuNote, t.phase == 3 ? green() : grey(), 0);
