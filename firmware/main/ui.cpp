@@ -249,7 +249,9 @@ void streamBars() {
     int full = kSpeedW * t.total / win;  // the window has to fill as well
     if (w > full) w = full;
     barRect(x0, 0, kSpeedW, kProgH, track);
-    if (w >= kProgH) barRect(x0, 0, w, kProgH, green());
+    // Held back by a letter still going wrong (named in the status line): the bar dims, as
+    // the count alone won't add the next letter until that one's record improves.
+    if (w >= kProgH) barRect(x0, 0, w, kProgH, t.holding ? lv_palette_darken(LV_PALETTE_GREEN, 3) : green());
     up = kProgH + kBarGap;
   }
   int pct = streamWpm() * 100 / (g_st.wpm ? g_st.wpm : 1);
@@ -370,6 +372,7 @@ void onStreamTimer(lv_timer_t*) {
 void tutorDraw() {
   const UiTutor& t = g_tu;
   if (t.phase == 0) lv_label_set_text(g_tuStatus, "");
+  else if (t.stream && t.cleared && t.holding) lv_label_set_text_fmt(g_tuStatus, "Working on %c   %d wpm", t.holding, streamWpm());
   else if (t.stream && t.cleared) lv_label_set_text_fmt(g_tuStatus, "%u letters   %d wpm", (unsigned)g_st.level, streamWpm());
   else if (t.total && !t.stream) lv_label_set_text_fmt(g_tuStatus, "%u letters   %u/%u right", (unsigned)g_st.level, (unsigned)t.good, (unsigned)t.total);
   else lv_label_set_text_fmt(g_tuStatus, "%u letters", (unsigned)g_st.level);

@@ -768,6 +768,33 @@ static void testTutor() {
   t7.setStream(false);
   t7.start(now);
   CHECK(std::string(t7.next()).empty(), "groups: no line of letters");
+
+  // Stream with a weak letter (wrong 3 of its last 10): it holds back the next letter, says
+  // so (holding()), and comes back at a short, steady gap until its record improves.
+  Tutor t11;
+  t11.begin(tPrint, tPlay, 4242);
+  t11.setLevel(10);
+  for (int i = 0; i < 10; i++) t11.setKnow(i, 1);
+  const char weakc = Tutor::kKochOrder[4];
+  t11.setKnow(4, 0);
+  t11.setHistory(4, 0x7);  // the last three times: wrong
+  t11.setStream(true);
+  CHECK(t11.holding() == weakc, "stream: the weak letter is the one holding (%c)", t11.holding() ? t11.holding() : '-');
+  t11.start(now);
+  int last = -1, maxGap = 0, seenW = 0, clearedAt = -1, addedAt = -1;
+  for (int i = 0; i < 200 && addedAt < 0; i++) {
+    if (t11.target()[0] == weakc && clearedAt < 0) {
+      if (last >= 0 && i - last > maxGap) maxGap = i - last;
+      last = i;
+      seenW++;
+    }
+    tutorSend(t11, t11.target(), 3, now);
+    if (clearedAt < 0 && !t11.holding()) clearedAt = i;
+    if (t11.level() == 11) addedAt = i;
+  }
+  printf("  weak letter: %d times, longest gap %d letters, clear after %d, new letter after %d\n", seenW, maxGap, clearedAt, addedAt);
+  CHECK(maxGap > 0 && maxGap <= Tutor::kAhead + 3, "stream: a weak letter comes back every few letters (longest gap %d)", maxGap);
+  CHECK(clearedAt >= 0 && addedAt >= clearedAt, "stream: once its record improves, the next letter is added (%d, %d)", clearedAt, addedAt);
 }
 
 // ---------- self-test scripts ----------

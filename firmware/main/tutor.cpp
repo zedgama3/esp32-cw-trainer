@@ -23,6 +23,7 @@ const uint32_t kPartPauseMs = 700;    // ...and this long before the same group 
 const int kStruggle = 3;              // this many times the group's length sent with no match: the rhythm appears
 const uint8_t kGapRounds[kKnowMax + 1] = {2, 3, 5, 8, 12, 18};  // rounds until a letter right first go comes back, by box
 const int kWeakWrong = 3;             // wrong this many of the last 10: held in the low boxes
+const int32_t kWeakFirst = 1000;      // stream: a weak letter that is due is picked before any other
 const float kShortGap = 2.5f;         // dits; below this a letter gap is "short"
 const float kStreamMinMs = 500;       // the line moves at the rate you clear letters, within these limits per letter
 const float kStreamMaxMs = 5000;
@@ -124,6 +125,17 @@ bool Tutor::weak(int i) const {
   return wrong >= kWeakWrong;
 }
 
+char Tutor::holding() const {
+  if (!advance_ || level_ >= maxLevel()) return 0;
+  int best = -1, best_wrong = 0;
+  for (int i = 0; i < level_; i++) {
+    int wrong = 0;
+    for (uint16_t h = history(i) & 0x3FF; h; h >>= 1) wrong += h & 1;
+    if (wrong >= kWeakWrong && wrong > best_wrong) { best_wrong = wrong; best = i; }
+  }
+  return best < 0 ? 0 : kKochOrder[best];
+}
+
 int Tutor::indexOf(char c) {
   const char* p = strchr(kKochOrder, c);
   return p && c ? (int)(p - kKochOrder) : -1;
@@ -169,13 +181,18 @@ void Tutor::introduce() {
   intro_sound_ = true;
 }
 
-// The letter most overdue (a little shuffled), other than `avoid`.
+// The letter most overdue (a little shuffled), other than `avoid`. A weak letter that is due
+// goes first: until its record improves it comes back at a short, steady gap (about every
+// kAhead + 3 letters, with others in between), not whenever the rest of the rotation allows.
+// Retrieval spaced by a few other items, at an even gap, is what the research favours for
+// an item being relearned (Karpicke & Roediger 2007; successive relearning, Rawson & Dunlosky).
 char Tutor::pickOne(char avoid) {
   int best = -1;
   int32_t best_score = INT32_MAX;
   for (int k = 0; k < level_; k++) {
     if (kKochOrder[k] == avoid) continue;
     int32_t score = (int32_t)(due_[k] - round_) + (int32_t)(rand_() % 3);
+    if (weak(k) && (int32_t)(due_[k] - round_) <= 0) score -= kWeakFirst;
     if (score < best_score) { best_score = score; best = k; }
   }
   if (best < 0) best = 0;

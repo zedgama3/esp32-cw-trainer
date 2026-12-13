@@ -97,6 +97,9 @@ class Tutor {
   uint16_t history(int i) const { return i >= 0 && i < kMaxLetters ? hist_[i] : 0; }
   void setHistory(int i, uint16_t v) { if (i >= 0 && i < kMaxLetters) hist_[i] = v; }
   bool weak(int i) const;          // wrong 3 or more of its last 10
+  // The letter whose record is holding back the next new one (the weakest of them), or 0
+  // when nothing is: letters aren't being added, the last one is in, or none is weak.
+  char holding() const;
 
   // What a screen needs to draw the round (the serial text is unchanged).
   enum class Phase : uint8_t { Off, Playing, Listening, Result };
