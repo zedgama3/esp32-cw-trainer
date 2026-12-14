@@ -1955,9 +1955,10 @@ const TUTOR_OPTS = {
   pace: ['quick', 'normal', 'slow', 'slower'],  // how much it takes for a letter to climb the smart stages (TUTOR_PACES)
   advance: ['auto', 'prompt', 'manual'],       // the next letter once you're ready: added for you / offered with a button / you change Level yourself
   ready: ['score', 'familiar', 'known'],       // ready = 9 of the last 10 right, and (familiar/known) every letter at least at that smart stage
+  mode: ['rounds', 'stream'],                   // rounds: a group at a time, checked / stream: a flowing line of letters (stream)
 };
 const TUTOR_DEFAULTS = { smart: 'on', miss: 'drill', streak: 3, wait: 0.6, example: 'play', exampleDelay: 3, hints: 'show', hintDelay: 3,
-  missEx: 'try', missDelay: 5, pace: 'normal', advance: 'auto', ready: 'familiar' };
+  missEx: 'try', missDelay: 5, pace: 'normal', advance: 'auto', ready: 'familiar', mode: 'rounds' };
 // Right answers in a row to climb out of new / learning / familiar, and the days away after which a
 // letter drops back a stage when you start the tutor (0: never).
 const TUTOR_PACES = {
@@ -2003,9 +2004,10 @@ const tutor = {
       s.lv = s.n >= 20 && pct >= 0.9 ? 3 : s.n >= 10 && pct >= 0.8 ? 2 : s.ok >= 3 ? 1 : 0;
       s.run = 0;
     }
+    if (this.streamMs > 0) stream.ms = this.streamMs;
   },
   save() {
-    const o = { level: this.level, group: this.group, stats: this.stats, readyAt: this.readyAt };
+    const o = { level: this.level, group: this.group, stats: this.stats, readyAt: this.readyAt, streamMs: Math.round(stream.ms) };
     for (const k of Object.keys(TUTOR_OPTS)) o[k] = this[k];
     localStorage.setItem(TSTORE, JSON.stringify(o));
   },
@@ -2023,6 +2025,7 @@ const tutor = {
     this.res = [];
     this.readyAt = 0;
     this.save();
+    if (this.st === 'stream') { stream.addLetter(); renderTutor(); return; }
     if (this.st !== 'off') { this.clearTimers(); this.start(); } else { this.introduce(); renderTutor(); }
   },
   // Rhythms in messages (intro, feedback): left out only when hints are hidden for good.
@@ -2088,6 +2091,8 @@ const tutor = {
 
   start() {
     if (!conn.up) { toast('Connect to the board first'); return; }
+    this.clearTimers();
+    if (this.mode === 'stream') { stream.start(); renderTutor(); return; }
     this.res = [];
     this.fix = null;
     this.introduce();
@@ -2178,10 +2183,14 @@ const tutor = {
   },
   // Replay plays the example whatever the Example setting: you asked for it.
   replay() {
+    if (this.st === 'stream') { stream.help(); return; }   // the stream plays nothing: Hint shows the rhythm
     if (this.st === 'listening') { clearTimeout(this.exTimer); this.play(); }
     else if (this.st === 'pause') this.present(true);
   },
-  skip() { if (this.st !== 'off') { this.clearTimers(); this.fix = null; this.afterMiss = null; this.msg(''); this.next(); } },
+  skip() {
+    if (this.st === 'stream') { stream.skip(); return; }
+    if (this.st !== 'off') { this.clearTimers(); this.fix = null; this.afterMiss = null; this.msg(''); this.next(); }
+  },
 
   onPlayDone() {
     if (this.st !== 'playing') return;
@@ -2212,6 +2221,7 @@ const tutor = {
     this.exTimer = setTimeout(fire, sec * 1000);
   },
   onChar(L) {
+    if (this.st === 'stream') { stream.onChar(L); return; }
     if (this.st !== 'listening') return;
     const T = this.target;
     this.lastT = performance.now();
@@ -2390,6 +2400,235 @@ const tutor = {
   msg(html) { $('tMsg').innerHTML = html; },
 };
 
+// Stream mode (Tutor → Mode: Stream): a line of letters that flows right to left. Send the one
+// at the head and it clears at once; the next one is the head where it stands. No check, no pause,
+// nothing marked wrong, nothing ever played, nothing timed. The same rules as the firmware's
+// stream (firmware/main/tutor.cpp, ui.cpp), with its spaced repetition: each letter has a Leitner
+// box (stats[c].box, 0..5) and its last first-go results (stats[c].h, newest in bit 0, 1 = wrong).
+const S_AHEAD = 4;                            // letters in the line behind the head
+const S_GAPS = [2, 3, 5, 8, 12, 18];          // rounds until a letter right first go comes back, by box
+const S_WEAK = 3;                             // wrong this many of the last 10: weak (held in the low boxes, picked first when due)
+const S_MIN_MS = 500, S_MAX_MS = 5000;        // the line moves at the rate you clear letters, within these
+const S_SMOOTH = 0.15;                        // how much each letter moves the pace
+const S_BREAK_MS = 8000;                      // longer than this on a letter is a break, not your pace
+const S_PITCH = 84;                           // px between letters
+const S_LEFT = 60, S_MID = S_LEFT + 1.25 * S_PITCH, S_START = S_LEFT + 2 * S_PITCH;   // head: waits / settles / starts
+const S_SPEED_MAX = 150, S_SPEED_LO = 80, S_SPEED_HI = 110;   // speed bar, % of the key's speed
+const S_SHARE_MIN = 5;                        // letters before a share is shown
+
+const stream = {
+  line: [],          // [{c, intro}], head first
+  due: {}, round: 0,
+  chars: 0, tries: 0, firstOk: false, hint: false, sent: [], listenT: 0, note: '',
+  pendingIntro: false,
+  res: [], sessGood: 0, sessN: 0, cleared: 0,
+  ms: 2500,          // your recent time per letter, smoothed (saved with the tutor)
+  x: S_START, asked: false, lastF: 0,
+
+  box(c) {
+    const s = tutor.stats[c];
+    if (!s) return 0;
+    if (s.box === undefined) s.box = [0, 1, 3, 5][s.lv || 0];   // a letter from before the stream: start from its stage
+    return s.box;
+  },
+  wrongs(c) { let n = 0; for (let h = (tutor.stats[c]?.h || 0) & 0x3ff; h; h >>= 1) n += h & 1; return n; },
+  weak(c) { return this.wrongs(c) >= S_WEAK; },
+  // The letter holding back the next one: the weak letter with the most misses, or one still
+  // short of the stage that Ready asks for once the score is there. '' when nothing is.
+  holding() {
+    if (tutor.advance === 'manual' || tutor.level >= KOCH.length) return '';
+    let best = '', most = 0;
+    for (const c of tutor.letters()) { const w = this.wrongs(c); if (w >= S_WEAK && w > most) { most = w; best = c; } }
+    if (best) return best;
+    return this.scoreMet() ? tutor.behind()[0] || '' : '';
+  },
+  good() { return this.res.filter(Boolean).length; },
+  scoreMet() { return this.res.length === 10 && this.good() >= 9; },
+  lineMs() { return Math.min(S_MAX_MS, Math.max(S_MIN_MS, this.ms)); },   // ms for the line to move along one letter
+  wpm() { return Math.round(12000 / this.lineMs()); },   // a letter every 12000 / wpm ms is that speed with standard spacing (PARIS)
+
+  start() {
+    const newest = tutor.newest();
+    this.due = {};
+    this.round = 0;
+    for (const c of tutor.letters()) this.due[c] = Math.floor(Math.random() * (S_GAPS[this.box(c)] + 1));
+    this.res = []; this.sessGood = this.sessN = this.cleared = 0;
+    this.line = [];
+    this.pendingIntro = !(tutor.stats[newest]?.n);   // a letter never sent starts the line, with its rhythm showing
+    this.x = S_START;
+    this.lastF = performance.now();
+    tutor.st = 'stream';
+    tutor.msg('');
+    this.next();
+  },
+  // The letter most overdue (a little shuffled), other than `avoid`. A weak letter that is due goes
+  // first, so it comes back at a short, even gap with others in between until its record improves.
+  pickOne(avoid) {
+    let best = null, bestScore = Infinity;
+    for (const c of tutor.letters()) {
+      if (c === avoid) continue;
+      const d = (this.due[c] ?? 0) - this.round;
+      let score = d + Math.floor(Math.random() * 3);
+      if (this.weak(c) && d <= 0) score -= 1000;
+      if (score < bestScore) { bestScore = score; best = c; }
+    }
+    best ??= tutor.letters()[0];
+    this.due[best] = this.round + S_AHEAD + 2;   // not again while it is in the line; its result sets it properly
+    return best;
+  },
+  // The letter behind the head becomes the one to send, and another joins the end of the line.
+  next(note = '') {
+    const newest = tutor.newest();
+    if (this.line.length) this.line.shift();
+    else if (this.pendingIntro) { this.pendingIntro = false; this.line.push({ c: newest, intro: true }); }
+    else this.line.push({ c: this.pickOne(''), intro: false });
+    this.round++;
+    while (this.line.length < S_AHEAD + 1) this.line.push({ c: this.pickOne(this.line[this.line.length - 1].c), intro: false });
+    if (this.pendingIntro) {   // a letter was just added: it joins at the end of the line
+      this.pendingIntro = false;
+      this.line[S_AHEAD] = { c: newest, intro: true };
+    }
+    const head = this.line[0];
+    this.chars = this.tries = 0;
+    this.firstOk = false;
+    this.hint = head.intro;
+    this.asked = false;
+    this.sent = [];
+    this.listenT = performance.now();
+    this.note = head.intro ? `New letter: <b>${esc(head.c)}</b>${tutor.rh(head.c)}` : note;
+    this.render();
+  },
+  skip() { this.next(); },
+  // Help on request (Hint, or reaching the left edge): clears what was sent and shows the rhythm. Nothing is played.
+  help() {
+    this.sent = [];
+    this.tries = 0;
+    this.listenT = performance.now();
+    this.hint = true;
+    this.render();
+  },
+  onChar(L) {
+    const head = this.line[0];
+    if (!head) return;
+    this.sent.push(L.c);
+    if (this.sent.length > 6) this.sent.shift();
+    this.chars++;
+    this.tries++;
+    if (this.chars === 1 && L.c === head.c && !this.hint) this.firstOk = true;
+    if (L.c === head.c) { this.hit(); return; }
+    if (this.tries >= 3 && !this.hint) this.hint = true;   // having trouble: the rhythm appears, quietly
+    this.render();
+  },
+  hit() {
+    const head = this.line[0], c = head.c;
+    const clean = this.chars === 1 && !this.hint;
+    const neither = this.chars === 1 && !this.firstOk;   // right, but with the rhythm showing
+    // The letter's own record, from its first go (silently).
+    const s = (tutor.stats[c] ||= { n: 0, ok: 0 });
+    this.box(c);
+    s.t = Date.now();
+    if (neither) {
+      this.due[c] = this.round + 2;   // right, but with the rhythm showing: neither way
+    } else {
+      s.h = (((s.h || 0) << 1) | (this.firstOk ? 0 : 1)) & 0xffff;
+      if (this.firstOk) {
+        s.box = Math.min(5, s.box + 1);
+        if (this.weak(c) && s.box > 1) s.box = 1;
+        this.due[c] = this.round + S_GAPS[s.box];
+      } else {
+        s.box = Math.max(0, s.box - 2);
+        this.due[c] = this.round + 2;
+      }
+    }
+    let note = '';
+    if (!head.intro) {
+      s.n++;
+      if (this.chars === 1) s.ok++;                  // the grid's accuracy: sent right in one go
+      if (!neither) tutor.climb(c, clean);           // the smart stages on the letter grid follow too
+      note = this.count(clean);
+    }
+    // Your pace, from letters sent unprompted (waiting for one to arrive included), and not from a break.
+    const took = performance.now() - this.listenT;
+    if (!head.intro && !this.hint && took <= S_BREAK_MS) this.ms += S_SMOOTH * (took - this.ms);
+    this.cleared++;
+    this.x = Math.min(this.x + S_PITCH, this.laneW() + S_PITCH);   // the next letter is the head where it stands
+    tutor.save();
+    this.next(note);
+    renderTutor();
+  },
+  // A first go towards the next letter. Returns a note if one was added (or offered).
+  count(clean) {
+    this.res.push(clean);
+    if (this.res.length > 10) this.res.shift();
+    this.sessN++;
+    if (clean) this.sessGood++;
+    session.addTutor(clean, tutor.level);
+    if (!clean || tutor.advance === 'manual' || tutor.level >= KOCH.length || !this.scoreMet()) return '';
+    if (tutor.letters().some((c) => this.weak(c)) || tutor.behind().length) return '';
+    if (tutor.advance === 'auto') {
+      tutor.level++;
+      this.res = [];
+      this.pendingIntro = true;
+      return `<span class="levelup">Level up! New letter: ${esc(tutor.newest())}${tutor.rh(tutor.newest())}. It's on its way.</span>`;
+    }
+    if (tutor.readyAt === tutor.level) return '';
+    tutor.readyAt = tutor.level;
+    return `<span class="levelup">Ready for ${esc(KOCH[tutor.level])}. Add it below when you like.</span>`;
+  },
+  // The offer's button (advance 'prompt'): the new letter joins the end of the line.
+  addLetter() { this.res = []; this.pendingIntro = true; },
+
+  laneW() { return $('sLane').clientWidth || 480; },
+  // Moves the line along (every animation frame). It waits at the left edge; there the rhythm appears.
+  frame(now) {
+    const dt = Math.min(200, now - this.lastF);
+    this.lastF = now;
+    if (tutor.st !== 'stream' || !$('sLane').offsetParent || this.x <= S_LEFT) return;
+    const gain = Math.min(2, 1 + 0.6 * (this.x - S_MID) / (S_MID - S_LEFT));   // faster right of mid, slower left of it
+    this.x = Math.max(S_LEFT, this.x - gain * S_PITCH * dt / this.lineMs());
+    this.place();
+    if (this.x <= S_LEFT && !this.hint && !this.asked) { this.asked = true; this.hint = true; this.render(); }
+  },
+  place() {
+    const lane = $('sLane');
+    lane.querySelectorAll('.s-l').forEach((el, i) => { el.style.transform = `translateX(${this.x + i * S_PITCH - S_PITCH / 2}px)`; });
+    const h = lane.querySelector('.s-rh');
+    if (h) h.style.transform = `translateX(${Math.max(0, this.x - h.offsetWidth / 2)}px)`;
+  },
+  render() {
+    if (tutor.st !== 'stream') return;
+    const head = this.line[0];
+    const lane = $('sLane');
+    lane.innerHTML = this.line.map((l, i) => `<div class="s-l${i ? '' : ' head'}" aria-hidden="${i ? 'true' : 'false'}">${esc(l.c)}</div>`).join('')
+      + (head && this.hint && tutor.rhOn() ? `<div class="s-rh">${rhHTML(MORSE[head.c])}</div>` : '');
+    this.place();
+    // The figures: recent share right first go (the window for the next letter), the same since Start, letters cleared.
+    const n = this.res.length;
+    $('sFigs').textContent = this.cleared || this.sessN
+      ? `${n >= S_SHARE_MIN ? Math.round(100 * this.good() / n) + '%' : '–'}   ${this.sessN >= S_SHARE_MIN ? `avg ${Math.round(100 * this.sessGood / this.sessN)}%   ` : ''}✓ ${this.cleared}` : '';
+    const pct = Math.min(S_SPEED_MAX, Math.round(this.wpm() * 100 / (board.cfg.wpm || 20)));
+    const sp = $('sSpeed');
+    sp.hidden = !this.cleared;
+    sp.querySelector('.band').style.cssText = `left:${100 * S_SPEED_LO / S_SPEED_MAX}%;width:${100 * (S_SPEED_HI - S_SPEED_LO) / S_SPEED_MAX}%`;
+    const mk = sp.querySelector('.mark');
+    mk.style.left = `calc(${100 * pct / S_SPEED_MAX}% - 3px)`;
+    mk.classList.toggle('in', pct >= S_SPEED_LO && pct <= S_SPEED_HI);
+    sp.title = `Your speed through the line, ${this.wpm()} wpm, is ${pct}% of the key's ${board.cfg.wpm} wpm. The lighter stretch (80–110%) is the range to hold.`;
+    const pr = $('sProg');
+    pr.hidden = !this.cleared || tutor.advance === 'manual' || tutor.level >= KOCH.length;
+    const w = Math.min(Math.min(this.good(), 9) / 9, n / 10);
+    pr.firstElementChild.style.width = `${100 * w}%`;
+    pr.classList.toggle('held', !!this.holding());
+    // Status: what's holding the next letter back, or the letters, and your speed.
+    const hold = this.holding();
+    $('tState').textContent = !this.cleared ? 'Send the letter at the head of the line. It clears and the next one is up.'
+      : `${hold ? `Working on ${hold}` : `${tutor.level} letters`} · ${this.wpm()} wpm`;
+    $('tState').className = 't-state' + (this.cleared ? '' : ' turn');
+    // The note ("New letter", "Level up!") until something is sent; then what was sent for this letter.
+    tutor.msg(this.sent.length ? `<span class="s-sent">${this.sent.map(esc).join(' ')}</span>` : this.note);
+  },
+};
+
 function renderTarget(T, S, judged = false) {
   renderTarget.last = [T, S, judged];   // to redraw when the rhythm style changes
   const row = $('tTarget');
@@ -2430,6 +2669,17 @@ function scoreText(good) {
   return join(`${rule} ${tutor.advance === 'auto' ? 'adds' : 'offers'} the next letter`);
 }
 
+// The stream's line beside the score: what adds the next letter.
+function streamScoreText() {
+  if (tutor.level >= KOCH.length) return 'All letters added.';
+  if (tutor.advance === 'manual') return 'Change Level when you want the next letter.';
+  if (tutor.offered()) return `Ready for ${KOCH[tutor.level]}.`;
+  const hold = tutor.st === 'stream' ? stream.holding() : '';
+  if (hold && stream.weak(hold)) return `Working on ${hold}: it comes back often until it's right more often. Then the next letter can come in.`;
+  if (hold) return `Still to reach ${tutor.ready}: ${tutor.behind().join(' ')}.`;
+  return `9 of the last 10 letters right first go ${tutor.advance === 'auto' ? 'adds' : 'offers'} the next letter (the green bar).`;
+}
+
 function renderTutor() {
   if (typeof drill !== 'undefined' && $('dChips')) { renderDrill(); renderRef(); }
   const lv = $('tLevel');
@@ -2463,6 +2713,16 @@ function renderTutor() {
   $('tHintDelayLbl').hidden = !smart && tutor.hints !== 'delay';
   $('tLetters').textContent = tutor.letters().join(' ');
   $('tStart').textContent = tutor.st === 'off' ? 'Start' : 'Stop';
+  const inStream = tutor.mode === 'stream';
+  $('tMode').value = tutor.mode;
+  $('tGroupLbl').hidden = inStream;
+  $('tTarget').hidden = inStream;
+  $('tStream').hidden = !inStream;
+  $('tDots').hidden = $('tDotsLbl').hidden = inStream;
+  $('tReplay').textContent = inStream ? 'Hint' : 'Replay';
+  $('tReplay').title = inStream ? 'Show the rhythm of the letter at the head (nothing is played in a stream)' : 'Play the example';
+  if (inStream && tutor.st === 'stream') stream.render();
+  else if (inStream && tutor.st === 'off') { $('sLane').innerHTML = ''; $('sFigs').textContent = ''; $('sSpeed').hidden = $('sProg').hidden = true; }
   const good = tutor.res.filter(Boolean).length;
   $('tDots').innerHTML = Array.from({ length: 10 }, (_, i) => {
     const r = tutor.res[i];
@@ -2473,7 +2733,7 @@ function renderTutor() {
   $('tAdvance').value = tutor.advance;
   $('tReady').value = tutor.ready;
   $('tReadyLbl').hidden = tutor.advance === 'manual';
-  $('tScoreText').textContent = scoreText(good);
+  $('tScoreText').textContent = inStream ? streamScoreText() : scoreText(good);
   const nx = $('tNext');
   nx.hidden = !tutor.offered();
   if (!nx.hidden) nx.textContent = `Add ${KOCH[tutor.level]}`;
@@ -2501,6 +2761,17 @@ function bindTutor() {
     if (tutor.st !== 'off') { clearTimeout(tutor.timer); tutor.start(); } else renderTutor();
   });
   $('tGroup').addEventListener('change', () => { tutor.group = +$('tGroup').value; tutor.save(); renderTutor(); });
+  if (tutor.mode === 'stream') $('tState').textContent = 'Press Start. Letters flow past; send the one at the head.';
+  $('tMode').addEventListener('change', () => {
+    const running = tutor.st !== 'off';
+    if (running) { tutor.clearTimers(); tutor.fix = null; conn.up && conn.t.send('s'); }
+    tutor.mode = $('tMode').value;
+    tutor.st = 'off';
+    tutor.msg('');
+    tutor.save();
+    if (running) tutor.start();
+    else { $('tState').textContent = tutor.mode === 'stream' ? 'Press Start. Letters flow past; send the one at the head.' : 'Press Start. The board plays a letter; then you send it back.'; renderTutor(); }
+  });
   $('tOptions').addEventListener('click', () => openSettings('tutor'));
   $('tNext').addEventListener('click', () => tutor.addNext());
   const opt = (id, key, num) => $(id).addEventListener('change', () => {
@@ -2697,6 +2968,7 @@ function bindTabs() {
 function frame() {
   drawStrip();
   tutor.tick();
+  stream.frame(performance.now());
   requestAnimationFrame(frame);
 }
 

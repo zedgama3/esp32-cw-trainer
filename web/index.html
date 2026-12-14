@@ -126,7 +126,9 @@
     <div class="card">
       <div class="tutor-top">
         <label>Level <select id="tLevel"></select></label>
-        <label>Group <select id="tGroup"></select></label>
+        <label>Mode <select id="tMode" title="Rounds: a group at a time, checked. Stream: a line of letters that flows past; send the one at the head.">
+          <option value="rounds">Rounds</option><option value="stream">Stream</option></select></label>
+        <label id="tGroupLbl">Group <select id="tGroup"></select></label>
         <span class="t-letters" id="tLetters"></span>
         <div class="spacer"></div>
         <button id="tStart">Start</button>
@@ -137,10 +139,16 @@
       <div class="stage">
         <div class="t-state" id="tState">Press Start. The board plays a letter; then you send it back.</div>
         <div class="t-row" id="tTarget"></div>
+        <div class="s-wrap" id="tStream" hidden>
+          <div class="s-lane" id="sLane" aria-live="polite"></div>
+          <div class="s-figs" id="sFigs"></div>
+          <div class="s-bar s-speed" id="sSpeed" title="Your speed through the line against the key's speed. The lighter stretch (80–110%) is the range to hold."><i class="band"></i><i class="mark"></i></div>
+          <div class="s-bar s-prog" id="sProg" title="Progress to the next letter: 9 of the last 10 right first go"><i></i></div>
+        </div>
         <div class="t-msg" id="tMsg"></div>
       </div>
       <div class="t-score">
-        <span class="sub">Last 10</span>
+        <span class="sub" id="tDotsLbl">Last 10</span>
         <span id="tDots" class="dots"></span>
         <span id="tScoreText" class="sub"></span>
         <button id="tNext" class="small" hidden title="Add the next letter now"></button>
