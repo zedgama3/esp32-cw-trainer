@@ -1470,6 +1470,11 @@ function updateFolds() {
   // Live timing
   const last = tl.letters.slice(-16).map((L) => L.c).join('');
   sum('timing', last ? `<span class="mono">${esc(last)}</span>` : 'Nothing sent yet');
+  sum('tTiming', last ? `<span class="mono">${esc(last)}</span>` : 'Nothing sent yet');   // the same card on the Tutor tab
+  // Your letters (Tutor tab)
+  const tried = tutor.letters().map((c) => tutor.stats[c]).filter((x) => x && x.n);
+  const n = tried.reduce((a, x) => a + x.n, 0), ok = tried.reduce((a, x) => a + x.ok, 0);
+  sum('tLetters', `<span class="mono">${esc(tutor.letters().join(' '))}</span> · ${n ? `${Math.round((100 * ok) / n)}% right overall` : 'not tried yet'}`);
   // Gaps
   const st = sessionStats(session.data);
   sum('gaps', off || (st.n ? `Median <b>${st.median.toFixed(1)}</b> dits · ${Math.round(st.onTarget)}% on target · ${st.n} gaps` : 'No letter gaps yet'));
@@ -2956,6 +2961,10 @@ function showTab(name) {
   name = b.dataset.tab;
   document.querySelectorAll('.tabs button[data-tab]').forEach((x) => x.classList.toggle('on', x === b));
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.id === 'tab-' + name));
+  // Live timing is one card: on the Tutor tab it sits above Your letters, and it folds separately there.
+  const tc = $('timingCard');
+  if (name === 'tutor') { $('tLettersCard').before(tc); tc.dataset.fold = 'tTiming'; } else { $('tiles').before(tc); tc.dataset.fold = 'timing'; }
+  applyFolds();
   const hash = name === 'practice' ? '' : '#' + name;
   if (location.hash !== hash) history.replaceState(null, '', location.pathname + location.search + hash);
   drawHist(); renderTutor(); renderHistory();
