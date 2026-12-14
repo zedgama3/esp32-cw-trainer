@@ -793,6 +793,7 @@ function onChar(m) {
   addDecoded(L);
   tutor.onChar(L);
   drill.onChar(L);
+  markMistake(L);
   keying.add(L);
   updateFolds();
 }
@@ -1145,7 +1146,7 @@ function drawStrip() {
   const { ctx, w, h } = fitCanvas(cv);
   const C = { ink: cssVar('--ink'), ink2: cssVar('--ink2'), grid: cssVar('--grid'), axis: cssVar('--axis'),
     you: cssVar('--series-you'), board: cssVar('--series-board'), good: cssVar('--good'), warn: cssVar('--warn'),
-    crit: cssVar('--crit'), surface: cssVar('--surface') };
+    crit: cssVar('--crit'), surface: cssVar('--surface'), bandCrit: cssVar('--band-crit') };
   ctx.clearRect(0, 0, w, h);
 
   const dit = board.ditMs;
@@ -1185,6 +1186,14 @@ function drawStrip() {
   ctx.strokeStyle = C.axis;
   for (const ln of [laneBoard, laneYou]) {
     ctx.beginPath(); ctx.moveTo(left, ln.y + ln.h + 0.5); ctx.lineTo(right, ln.y + ln.h + 0.5); ctx.stroke();
+  }
+
+  // Mistakes (a letter the tutor or Aim for expected to be different): a band behind the letter's elements
+  ctx.fillStyle = C.bandCrit;
+  for (const L of tl.letters) {
+    if (L.want === undefined || L.end < start || L.start > end) continue;
+    const x0 = Math.max(left, X(L.start) - 4), x1 = Math.min(right, X(L.end) + 4);
+    if (x1 > x0) { roundRect(ctx, x0, laneYou.y - 4, x1 - x0, laneYou.h + 8, 6); ctx.fill(); ctx.strokeStyle = C.crit; ctx.lineWidth = 1.5; ctx.stroke(); ctx.lineWidth = 1; }
   }
 
   // Marks
@@ -1235,8 +1244,12 @@ function drawStrip() {
     if (L.end < start || L.start > end) continue;
     const cx = (X(Math.max(L.start, start)) + X(Math.min(L.end, end))) / 2;
     ctx.font = '600 15px ui-monospace, Consolas, monospace';
-    ctx.fillStyle = L.c === '*' ? C.crit : C.ink;
+    ctx.fillStyle = L.c === '*' || L.want !== undefined ? C.crit : C.ink;
     ctx.fillText(L.c, cx, laneYou.y - 13);
+    if (L.want !== undefined) {   // what was wanted, small, over the letter
+      ctx.font = '600 11px system-ui, sans-serif';
+      ctx.fillText(L.want ? `for ${L.want}` : 'extra', cx, laneYou.y - 30);
+    }
     if (L.conf < 0.7 && L.c !== '*') {
       ctx.fillStyle = C.warn;
       ctx.beginPath(); ctx.arc(cx + 10, laneYou.y - 19, 3, 0, 7); ctx.fill();
@@ -1291,7 +1304,15 @@ function addDecoded(L) {
   if (L.nc) s.classList.add('nc');
   s.title = `${L.c} (${rhythm(L.p)}) · confidence ${L.conf.toFixed(2)}` + (L.gap >= 0 ? ` · gap before ${L.gap.toFixed(1)} dits` : '');
   d.appendChild(s);
+  L.el = s;
   while (d.childNodes.length > 300) d.removeChild(d.firstChild);
+}
+// A letter the tutor or Aim for expected to be something else (L.want; '' = one too many).
+function wantText(L) { return L.want ? `wanted ${L.want}` : 'one too many'; }
+function markMistake(L) {
+  if (L.want === undefined || !L.el) return;
+  L.el.classList.add('miss');
+  L.el.title += ` · mistake: ${wantText(L)}`;
 }
 
 // ======================================================================
@@ -1468,9 +1489,9 @@ function updateFolds() {
   sum('keying', off || (board.cfg.mode === 'S' ? 'Straight key' : !lastK ? 'No letters yet'
     : `${keyVerdict(lastK).head}${adv ? ` · ${adv[1]}` : ''}${memAdvice() ? ' · Iambic B is adding elements' : ''}`));
   // Live timing
-  const last = tl.letters.slice(-16).map((L) => L.c).join('');
-  sum('timing', last ? `<span class="mono">${esc(last)}</span>` : 'Nothing sent yet');
-  sum('tTiming', last ? `<span class="mono">${esc(last)}</span>` : 'Nothing sent yet');   // the same card on the Tutor tab
+  const last = tl.letters.slice(-16).map((L) => (L.want !== undefined ? `<span class="miss">${esc(L.c)}</span>` : esc(L.c))).join('');
+  sum('timing', last ? `<span class="mono">${last}</span>` : 'Nothing sent yet');
+  sum('tTiming', last ? `<span class="mono">${last}</span>` : 'Nothing sent yet');   // the same card on the Tutor tab
   // Your letters (Tutor tab)
   const tried = tutor.letters().map((c) => tutor.stats[c]).filter((x) => x && x.n);
   const n = tried.reduce((a, x) => a + x.n, 0), ok = tried.reduce((a, x) => a + x.ok, 0);
@@ -1685,6 +1706,7 @@ const drill = {
       if (this.pos >= W.length) { this.stepDone(); return; }
       this.msgHtml = '';
     } else {
+      L.want = c;   // a mistake: marked on the timing strip
       if (!this.missAt) this.miss.push(c);
       this.missAt = true; this.wrong = L;
       this.msgHtml = `<span class="no">✗ ${L.c === '*' ? 'Not a letter' : esc(L.c)}</span> (<b>${rhHTML(L.p)}</b>); ${esc(c)} is <b>${rhHTML(pat(c))}</b>.${keyingWhy(L, pat(c))} Send ${esc(c)} again.`;
@@ -1722,6 +1744,7 @@ const drill = {
       if (p >= W.length) { this.judge(); this.flowChar(L); return; }   // a new attempt has begun
       // the first letter after <HH> follows a long pause on purpose: its gap isn't judged
       const afterErase = p > 0 && this.erasedAt === p;
+      if (L.c !== W[p]) L.want = W[p] ?? '';   // a mistake ('' = one too many): marked on the timing strip
       G.push(afterErase ? { ...L, gap: -1, fixGap: true } : L);
     }
     this.erasedAt = null;
@@ -2238,11 +2261,13 @@ const tutor = {
       return;
     }
     this.sent.push(L);
+    if (L.c !== T[this.sent.length - 1]) L.want = T[this.sent.length - 1] ?? '';   // a mistake ('' = one too many): marked on the timing strip
     renderTarget(T, this.sent);
     // The whole target, right, at the end of what you sent: judge it now. If something came
     // before it, you corrected yourself (a wrong try, then the right one straight away).
     const tail = this.sent.slice(-T.length);
     if (tail.length === T.length && tail.every((s, i) => s.c === T[i])) {
+      for (const t of tail) delete t.want;   // the group, right at the end: only what came before it was a mistake
       if (this.sent.length > T.length) {
         this.slip = [...(this.slip || []), ...this.sent.slice(0, -T.length).map((s) => s.c)];
         this.sent = tail;
@@ -2521,6 +2546,7 @@ const stream = {
     this.tries++;
     if (this.chars === 1 && L.c === head.c && !this.hint) this.firstOk = true;
     if (L.c === head.c) { this.hit(); return; }
+    L.want = head.c;   // a mistake: marked on the timing strip (only there)
     if (this.tries >= 3 && !this.hint) this.hint = true;   // having trouble: the rhythm appears, quietly
     this.render();
   },
