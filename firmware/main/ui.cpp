@@ -153,6 +153,44 @@ void append(char* buf, size_t max, const char* s, lv_obj_t* label, lv_obj_t* box
 lv_color_t green() { return lv_palette_main(LV_PALETTE_LIGHT_GREEN); }
 lv_color_t grey() { return lv_palette_lighten(LV_PALETTE_GREY, 1); }
 
+// Montserrat's 0 is close to its O, so a label of Morse text draws a slash through each 0, as
+// hams write it. The font has no slashed zero, so the slash is drawn over the glyph's box.
+void onSlashZeros(lv_event_t* e) {
+  lv_obj_t* l = (lv_obj_t*)lv_event_get_target(e);
+  const char* txt = lv_label_get_text(l);
+  if (!txt || !strchr(txt, '0')) return;
+  const lv_font_t* f = lv_obj_get_style_text_font(l, LV_PART_MAIN);
+  lv_font_glyph_dsc_t g;
+  if (!lv_font_get_glyph_dsc(f, &g, '0', 0) || !g.box_w) return;
+  lv_area_t c;
+  lv_obj_get_content_coords(l, &c);
+  lv_draw_line_dsc_t d;
+  lv_draw_line_dsc_init(&d);
+  d.color = lv_obj_get_style_text_color_filtered(l, LV_PART_MAIN);
+  d.opa = lv_obj_get_style_text_opa(l, LV_PART_MAIN);
+  d.width = g.box_w / 7 > 2 ? g.box_w / 7 : 2;  // about Montserrat Medium's stroke
+  d.round_start = d.round_end = 1;
+  uint32_t id = 0;  // character index, counting UTF-8 sequences as one
+  for (const char* p = txt; *p; p++) {
+    if ((*p & 0xC0) == 0x80) continue;
+    if (*p == '0') {
+      lv_point_t pos;
+      lv_label_get_letter_pos(l, id, &pos);
+      int32_t x1 = c.x1 + pos.x + g.ofs_x;
+      int32_t y1 = c.y1 + pos.y + (f->line_height - f->base_line) - g.box_h - g.ofs_y;
+      int32_t in = g.box_w / 6;
+      d.p1.x = x1 + in;
+      d.p1.y = y1 + g.box_h - 1 - in / 2;
+      d.p2.x = x1 + g.box_w - 1 - in;
+      d.p2.y = y1 + in / 2;
+      lv_draw_line(lv_event_get_layer(e), &d);
+    }
+    id++;
+  }
+}
+
+void slashZeros(lv_obj_t* label) { lv_obj_add_event_cb(label, onSlashZeros, LV_EVENT_DRAW_POST, nullptr); }
+
 // Rhythm as bars drawn to time: dit 1 unit, dah 3, gaps 1.
 lv_obj_t* bars(lv_obj_t* parent, const char* pat, int unit) {
   lv_obj_t* r = lv_obj_create(parent);
@@ -306,6 +344,7 @@ void streamDraw() {
     lv_obj_set_style_text_font(l, i == 0 ? &lv_font_montserrat_48 : &lv_font_montserrat_28, 0);
     if (i) lv_obj_set_style_text_color(l, grey(), 0);
     lv_label_set_text(l, s);
+    slashZeros(l);
     g_strLbl[i] = l;
   }
   size_t used;
@@ -411,6 +450,7 @@ void tutorDraw() {
       lv_obj_t* l = lv_label_create(col);
       lv_label_set_text(l, s);
       lv_obj_set_style_text_font(l, big, 0);
+      slashZeros(l);
       // A letter turns green as you send it; a check turns them all green. Nothing is ever red.
       if (t.phase == 3 || (t.hits & (1u << i))) lv_obj_set_style_text_color(l, green(), 0);
 
@@ -688,6 +728,7 @@ void build(const char* version) {
   g_tuSent = lv_label_create(p);
   lv_obj_set_style_text_font(g_tuSent, &lv_font_montserrat_28, 0);
   lv_label_set_text(g_tuSent, "");
+  slashZeros(g_tuSent);
   g_tuNote = lv_label_create(p);
   lv_obj_set_style_text_font(g_tuNote, &lv_font_montserrat_20, 0);
   lv_label_set_text(g_tuNote, "");
@@ -705,6 +746,7 @@ void build(const char* version) {
   p = page(scr, PageDecode);
   title(p, "Decode");
   g_decBox = textBox(p, &lv_font_montserrat_28, g_decText, &g_dec);
+  slashZeros(g_dec);
   lv_obj_set_size(button(p, "Clear", onClear), 120, 44);
 
   // ---- settings ----
