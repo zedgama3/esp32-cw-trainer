@@ -171,6 +171,7 @@ h3 { font-size: 13.5px; margin: 0 0 6px; font-weight: 600; }
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
 }
 .tip b { font-variant-numeric: tabular-nums; }
+.tip.wide { white-space: normal; width: max-content; max-width: min(340px, 90%); line-height: 1.4; }
 
 /* ---------- practice: aim-for drill ---------- */
 .drill-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }

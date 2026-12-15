@@ -1150,6 +1150,37 @@ function showTip(tip, html, x, y) {
 // ======================================================================
 // Live timing strip
 // ======================================================================
+// Hover help on the strip: each mark drawn registers its box and what it means (stripHit). The
+// smallest box under the pointer (the last one on a tie) gets a tooltip and a thin outline.
+// Mouse: hover. Touch: tap to show, tap elsewhere to hide.
+const strip = { hits: [], hover: null, tipHtml: '' };
+function stripHit(x0, y0, x1, y1, html, pri = 1) {
+  if (x1 - x0 < 6) { const c = (x0 + x1) / 2; x0 = c - 3; x1 = c + 3; }   // thin marks still get a target
+  strip.hits.push({ x0, y0, x1, y1, html, size: (x1 - x0) * (y1 - y0) * pri });   // pri < 1: wins over marks it sits on
+}
+const ord = (n) => n + (n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th');
+const elWord = (e) => (e === '-' ? 'dah' : 'dit');
+const dits = (ms) => `${Math.round(ms)} ms (${(ms / board.ditMs).toFixed(1)} dits)`;
+// Where a letter sent and the letter wanted first differ, in words ('' if they don't).
+function diffText(sent, want) {
+  const ap = sent.p || '', ep = pat(want);
+  let d = -1;
+  for (let k = 0; k < Math.max(ap.length, ep.length); k++) if (ap[k] !== ep[k]) { d = k; break; }
+  if (d < 0) return '';
+  if (d >= ep.length) return `You sent an extra ${elWord(ap[d])} after ${esc(want)}'s last element.`;
+  if (d >= ap.length) return `You stopped before ${esc(want)}'s ${ord(d + 1)} element, a ${elWord(ep[d])}.`;
+  return `Element ${d + 1}: ${esc(want)} has a ${elWord(ep[d])} there; you sent a ${elWord(ap[d])}.`;
+}
+function letterOf(t) { return tl.letters.find((L) => t >= L.start - 1 && t <= L.end + 1); }
+function bindStripHover() {
+  const cv = $('strip');
+  const at = (e) => { const r = cv.getBoundingClientRect(); strip.hover = { x: e.clientX - r.left, y: e.clientY - r.top }; drawStrip(); };
+  cv.addEventListener('mousemove', at);
+  cv.addEventListener('mouseleave', () => { strip.hover = null; drawStrip(); });
+  cv.addEventListener('click', at);   // a tap on a phone
+  document.addEventListener('click', (e) => { if (e.target !== cv && strip.hover) { strip.hover = null; drawStrip(); } });
+}
+
 function drawStrip() {
   const cv = $('strip');
   if (!cv.offsetParent) return;  // tab hidden
@@ -1161,6 +1192,7 @@ function drawStrip() {
     crit: cssVar('--crit'), surface: cssVar('--surface'), bandCrit: cssVar('--band-crit') };
   C.youSoft = C.you + '26';   // the You colour at 15% for the Expected lane's fill (the CSS value is #rrggbb)
   ctx.clearRect(0, 0, w, h);
+  strip.hits = [];
 
   const dit = board.ditMs;
   const left = 64, right = w - 10;
@@ -1208,6 +1240,20 @@ function drawStrip() {
     ctx.fillText('Dah side', 8, laneDah.y + laneDah.h / 2);
     ctx.font = '12px system-ui, sans-serif';
   }
+  const label = (ln, html) => stripHit(0, ln.y - 3, left - 4, ln.y + ln.h + 3, html);
+  label(laneBoard, '<b>Board</b>: what the board played (an example, Hear it). Each bar is a dit or dah, drawn to time.');
+  label(laneYou, '<b>You</b>: what the keyer sent from your paddle. Each bar is a dit or dah, drawn to time; the letter decoded is above it, and the gap between letters (in dits) below. A dashed line after each letter is its cutoff.');
+  if (prefs.raw) {
+    const raw = (side) => `<b>${side} side</b>: when the ${side.toLowerCase()} side of your paddle was actually closed, before the keyer. Darker where both sides were closed at once (a squeeze). A red tick: the contact bounced as it closed.`;
+    label(laneDit, raw('Dit')); label(laneDah, raw('Dah'));
+  }
+  if (prefs.mirror) {
+    label(laneExp, '<b>Expected</b>: the letter wanted (the tutor\'s or Aim for\'s target, or the letter you sent when sending freely) at perfect timing, started where your letter started so the two line up. Red: the first element that differs. Green tick: where the letter should have started.');
+    if (expSides) {
+      const ex = (side) => `<b>Expected ${side.toLowerCase()} side</b>: when the ${side.toLowerCase()} side should be closed for the letter wanted (${board.cfg.mode === 'B' ? 'Iambic B' : 'Iambic A'}). Light: may be closed. Darker: must be. A red box: your paddle broke one of the keyer's rules there, and that made the mistake.`;
+      label(laneExpDit, ex('Dit')); label(laneExpDah, ex('Dah'));
+    }
+  }
   ctx.strokeStyle = C.axis;
   for (const ln of [laneBoard, laneYou]) {
     ctx.beginPath(); ctx.moveTo(left, ln.y + ln.h + 0.5); ctx.lineTo(right, ln.y + ln.h + 0.5); ctx.stroke();
@@ -1218,7 +1264,10 @@ function drawStrip() {
   for (const L of tl.letters) {
     if (L.want === undefined || L.end < start || L.start > end) continue;
     const x0 = Math.max(left, X(L.start) - 4), x1 = Math.min(right, X(L.end) + 4);
-    if (x1 > x0) { roundRect(ctx, x0, laneYou.y - 4, x1 - x0, laneYou.h + 8, 6); ctx.fill(); ctx.strokeStyle = C.crit; ctx.lineWidth = 1.5; ctx.stroke(); ctx.lineWidth = 1; }
+    if (x1 > x0) {
+      roundRect(ctx, x0, laneYou.y - 4, x1 - x0, laneYou.h + 8, 6); ctx.fill(); ctx.strokeStyle = C.crit; ctx.lineWidth = 1.5; ctx.stroke(); ctx.lineWidth = 1;
+      stripHit(x0, laneYou.y - 4, x1, laneYou.y + laneYou.h + 4, mistakeText(L));
+    }
   }
 
   // Marks
@@ -1229,6 +1278,14 @@ function drawStrip() {
     const x0 = Math.max(left, X(m.start)), x1 = Math.min(right, X(e));
     if (x1 <= x0) continue;
     ctx.fillStyle = m.src === 'p' ? C.board : C.you;
+    {
+      const len = e - m.start, el = len > 2 * dit ? 'Dah' : 'Dit';
+      if (m.src === 'p') stripHit(x0, ln.y, x1, ln.y + ln.h, `<b>${el}</b> played by the board, ${dits(len)}.`);
+      else {
+        const L = letterOf(m.start);
+        stripHit(x0, ln.y, x1, ln.y + ln.h, `<b>${el}</b> from your paddle, ${m.end === null ? 'sounding now' : dits(len)}${L ? `, part of ${esc(L.c)}` : ''}.`);
+      }
+    }
     roundRect(ctx, x0, ln.y, Math.max(2, x1 - x0), ln.h, 4);
     ctx.fill();
   }
@@ -1253,13 +1310,21 @@ function drawStrip() {
     roundRect(ctx, x0, ln.y, Math.max(2, x1 - x0), ln.h, 3);
     ctx.fill();
     ctx.globalAlpha = 1;
-    if (c.b) { ctx.fillStyle = C.crit; ctx.fillRect(x0 - 1, ln.y - 3, 2, ln.h + 6); }
+    const side = c.p === 'd' ? 'Dit' : 'Dah';
+    stripHit(x0, ln.y - 2, x1, ln.y + ln.h + 2, `<b>${side} side closed</b>, ${c.end === null ? 'still closed' : dits(e - c.start)}. This is your paddle contact itself; the keyer turns it into elements.`);
+    if (c.b) {
+      ctx.fillStyle = C.crit; ctx.fillRect(x0 - 1, ln.y - 3, 2, ln.h + 6);
+      stripHit(x0 - 3, ln.y - 4, x0 + 3, ln.y + ln.h + 4, `<b>Contact bounce</b>: the ${side.toLowerCase()} side's contact bounced ${c.b === 1 ? 'once' : `${c.b} times`} as it closed. The board filtered it out, so it didn't change what was sent. Frequent bounce can mean the contacts need cleaning or adjusting.`, 0.2);
+    }
   }
   ctx.fillStyle = C.ink2;
   for (const [s0, s1] of both) {
     if (s1 < start || s0 > end) continue;
     const x0 = Math.max(left, X(s0)), x1 = Math.min(right, X(s1));
-    for (const ln of [laneDit, laneDah]) { roundRect(ctx, x0, ln.y, Math.max(2, x1 - x0), ln.h, 3); ctx.fill(); }
+    for (const ln of [laneDit, laneDah]) {
+      roundRect(ctx, x0, ln.y, Math.max(2, x1 - x0), ln.h, 3); ctx.fill();
+      stripHit(x0, ln.y - 1, x1, ln.y + ln.h + 1, `<b>Squeeze</b>: both sides closed at once for ${dits(s1 - s0)}. Normal iambic keying for letters that alternate (C, K, R, F…): the keyer sends dit and dah in turn.`);
+    }
   }
 
   // Letters you sent: label above, gap bracket below
@@ -1279,6 +1344,7 @@ function drawStrip() {
       ctx.fillStyle = C.warn;
       ctx.beginPath(); ctx.arc(cx + 10, laneYou.y - 19, 3, 0, 7); ctx.fill();
     }
+    stripHit(cx - 12, laneYou.y - (L.want !== undefined ? 38 : 22), cx + 14, laneYou.y - 5, L.want !== undefined ? mistakeText(L) : letterText(L));
     // The cutoff after the letter's last element: release the paddle before this line
     if (L.k && L.end >= start && L.end + board.ditMs <= end) {
       const xc = Math.round(X(L.end + board.ditMs)) + 0.5;
@@ -1287,6 +1353,9 @@ function drawStrip() {
       ctx.setLineDash([2, 2]);
       ctx.beginPath(); ctx.moveTo(xc, prefs.raw ? laneDit.y - 2 : laneYou.y - 26); ctx.lineTo(xc, laneYou.y + laneYou.h); ctx.stroke();
       ctx.setLineDash([]);
+      const v = keyVerdict(L.k);
+      stripHit(xc - 3, prefs.raw ? laneDit.y - 2 : laneYou.y - 26, xc + 3, laneYou.y + laneYou.h,
+        `<b>Cutoff after ${esc(L.c)}</b>: 1 dit after the last tone ends, the keyer looks at the paddle to decide what comes next. Let go before it, or it sends another element.<br><b>${v.head}</b>: ${v.tip.replace(' (see below)', '')}`, 0.5);
     }
 
     if (prefs.mirror) drawExpected(ctx, C, L, tl.letters[i - 1], { X, left, right, laneYou, laneExp, boardNow, sides: expSides ? [laneExpDit, laneExpDah] : null });
@@ -1306,6 +1375,8 @@ function drawStrip() {
     ctx.font = '12px system-ui, sans-serif';
     ctx.fillStyle = C.ink;
     ctx.fillText(L.gap.toFixed(1), (gx0 + gx1) / 2, y + 14);
+    const gv = gapVerdict(L.gap);
+    stripHit(Math.max(left, gx0), y - 5, Math.min(right, gx1), y + 21, `<b>Gap ${L.gap.toFixed(1)} dits</b> between ${esc(P.c)} and ${esc(L.c)} (silence from one letter's last tone to the next one's first). Aim for 3.<br><b>${gv.head}</b>: ${gv.tip}`);
   }
   ctx.textAlign = 'left';
 
@@ -1319,6 +1390,33 @@ function drawStrip() {
   ctx.textAlign = 'right';
   ctx.fillText('Gap numbers are in dits · each faint line is one dit', right, sy - 2);
   ctx.textAlign = 'left';
+
+  // Hover help: the smallest box under the pointer, outlined, with its tooltip.
+  const tip = $('stripTip'), hv = strip.hover;
+  let best = null;
+  if (hv) for (const b of strip.hits) {
+    if (hv.x < b.x0 || hv.x > b.x1 || hv.y < b.y0 || hv.y > b.y1) continue;
+    if (!best || b.size <= best.size) best = b;
+  }
+  if (!best) { tip.style.display = 'none'; strip.tipHtml = ''; return; }
+  ctx.strokeStyle = C.ink; ctx.lineWidth = 1.5;
+  roundRect(ctx, best.x0 - 2, best.y0 - 2, best.x1 - best.x0 + 4, best.y1 - best.y0 + 4, 4); ctx.stroke();
+  ctx.lineWidth = 1;
+  if (strip.tipHtml !== best.html || tip.style.display !== 'block') { strip.tipHtml = best.html; showTip(tip, best.html, hv.x, hv.y); }
+}
+
+// Hover text for a letter on the strip, and for one that was a mistake.
+function letterText(L) {
+  if (L.c === '*') return `<b>Not a letter</b>: ${rhythm(L.p || '')} isn't in the Morse table. Usually two letters ran together (a gap under about 2 dits) or an element was added or missed.`;
+  let t = `<b>${esc(L.c)}</b> (${rhythm(L.p || pat(L.c))})` + (L.gap >= 0 ? `, ${L.gap.toFixed(1)} dits after the letter before` : '') + '.';
+  if (L.conf < 0.7) t += ` <b>Low confidence</b> (${L.conf.toFixed(2)}): the orange dot. Its timing was unclear, so the decoder wasn't sure.`;
+  return t;
+}
+function mistakeText(L) {
+  const sent = L.c === '*' ? 'something that isn\'t a letter' : `${esc(L.c)} (${rhythm(L.p || '')})`;
+  if (!L.want) return `<b>Mistake</b>: you sent ${sent}, one letter too many for the target.`;
+  const d = diffText(L, L.want);
+  return `<b>Mistake</b>: you sent ${sent}; ${esc(L.want)} (${rhythm(pat(L.want))}) was wanted.${d ? ' ' + d : ''} The Expected lanes below show where it went wrong.`;
 }
 
 // The Expected lane: the letter that was wanted (the tutor's or Aim for's target, or in free
@@ -1347,6 +1445,9 @@ function drawExpected(ctx, C, L, P, g) {
       ctx.strokeStyle = k === d ? C.crit : C.you;
       ctx.lineWidth = 1.5;
       ctx.stroke();
+      stripHit(x0, laneExp.y, x1, laneExp.y + laneExp.h, k === d
+        ? `<b>Where it went wrong</b>: ${diffText(L, want)}`
+        : `<b>Expected</b>: ${esc(want)}'s ${ord(k + 1)} element, a ${elWord(e)} (${Math.round((e === '-' ? 3 : 1) * dit)} ms), at perfect timing.`);
     });
     // The same element in what you sent: outlined in red.
     if (d >= 0 && d < ap.length) {
@@ -1357,6 +1458,7 @@ function drawExpected(ctx, C, L, P, g) {
         if (x1 > x0) {
           roundRect(ctx, x0 - 2, laneYou.y - 2, x1 - x0 + 4, laneYou.h + 4, 5);
           ctx.strokeStyle = C.crit; ctx.lineWidth = 2; ctx.stroke();
+          stripHit(x0, laneYou.y, x1, laneYou.y + laneYou.h, `<b>Where it went wrong</b>: this ${elWord(ap[d])} is your ${ord(d + 1)} element. ${diffText(L, want)}`);
         }
       }
     }
@@ -1370,6 +1472,9 @@ function drawExpected(ctx, C, L, P, g) {
       ctx.strokeStyle = C.good; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.moveTo(x, laneExp.y - 2); ctx.lineTo(x, laneExp.y + laneExp.h + 2); ctx.stroke();
       ctx.lineWidth = 1;
+      const off = L.gap - 3;
+      stripHit(x - 3, laneExp.y - 2, x + 3, laneExp.y + laneExp.h + 2, `<b>${esc(L.c)} should have started here</b>: 3 dits after ${esc(P.c)} ended. `
+        + (Math.abs(off) < 0.25 ? 'It started right on time.' : `It started ${Math.abs(off).toFixed(1)} dits ${off < 0 ? 'early' : 'late'} (a ${L.gap.toFixed(1)}-dit gap).`), 0.5);
     }
   }
 }
@@ -1389,17 +1494,21 @@ function paddlePlan(pat, t0, mode, dit, sp) {
   for (let i = 0; i < n; i++) { s.push(t); t += (pat[i] === '-' ? 3 : 1) * dit + dit; c.push(t); }
   const sides = [[], []];
   for (let side = 0; side < 2; side++) {
-    const r = [];
+    const r = [], S = side ? 'dah' : 'dit';
+    const elN = (i) => `the ${ord(i + 1)} element (${pat[i] === '-' ? 'a dah' : 'a dit'})`;
     for (let i = 0; i < n; i++) {
       const x = pat[i] === '-' ? 1 : 0, nx = i + 1 < n ? (pat[i + 1] === '-' ? 1 : 0) : -1;
+      // Each need says why (shown on hover).
       if (side === x) {
-        if (i === 0) r.push({ down: true, a: t0, b: t0 + MIN_PRESS, tap: Infinity });   // the press that starts it
-        if (nx === x) r.push({ down: true, a: c[i], b: c[i], tap: Infinity });           // held at the decision: repeats
-        else if (nx < 0) r.push({ down: false, a: c[i], b: c[i] });                      // let go before the last decision
+        if (i === 0) r.push({ down: true, a: t0, b: t0 + MIN_PRESS, tap: Infinity, why: 'pressed first, to start the letter' });
+        if (nx === x) r.push({ down: true, a: c[i], b: c[i], tap: Infinity, why: `still closed when ${elN(i)} ends (1 dit after its tone), so the keyer repeats the ${S}` });
+        else if (nx < 0) r.push({ down: false, a: c[i], b: c[i], why: `let go before the last element ends (1 dit after its tone), or the keyer sends another ${S}` });
       } else if (nx === side) {   // touched: sent next
-        r.push(B ? { down: true, a: c[i], b: s[i] + sp, tap: s[i] } : { down: true, a: c[i], b: c[i], tap: s[i] });
+        r.push(B ? { down: true, a: c[i], b: s[i] + sp, tap: s[i], why: `touched during ${elN(i)}, so the keyer sends a ${S} next` }
+          : { down: true, a: c[i], b: c[i], tap: s[i], why: `touched during ${elN(i)} or closed when it ends, so the keyer sends a ${S} next` });
       } else {                    // clear
-        r.push(B ? { down: false, a: s[i] + sp, b: c[i] } : { down: false, a: c[i], b: c[i] });
+        r.push(B ? { down: false, a: s[i] + sp, b: c[i], why: `open ${sp ? 'from the switchpoint of' : 'all through'} ${elN(i)} and not touched again before it ends, or Iambic B sends a ${S} after it` }
+          : { down: false, a: c[i], b: c[i], why: `not touched during ${elN(i)} and open when it ends, or the keyer sends a ${S} after it` });
       }
     }
     const starts = (pat[0] === '-' ? 1 : 0) === side;
@@ -1415,7 +1524,7 @@ function paddlePlan(pat, t0, mode, dit, sp) {
       for (let q = j; q <= g; q++) offLo = Math.max(offLo, onHi >= r[q].tap ? onHi + MIN_PRESS : r[q].b);
       const offHi = r[g + 1].a;
       if (offLo > offHi) return null;
-      sides[side].push({ onLo, onHi, offLo, offHi });
+      sides[side].push({ onLo, onHi, offLo, offHi, why: r.slice(j, g + 1).map((q) => q.why), then: r[g + 1].why });
       j = g + 1;
     }
   }
@@ -1437,10 +1546,18 @@ function drawExpectedSides(ctx, C, L, ep, d, g) {
     roundRect(ctx, x0, ln.y, Math.max(2, x1 - x0), ln.h, 3); ctx.fill();
     ctx.globalAlpha = 1;
   };
+  const at = (t) => `${((t - L.start) / dit).toFixed(1)}`;   // dits from the letter's start
   for (let side = 0; side < 2; side++) {
+    const S = side ? 'Dah' : 'Dit', ln = sides[side];
     for (const w of plan.sides[side]) {
-      bar(sides[side], w.onLo, w.offHi, C.ink2, 0.2);
-      bar(sides[side], w.onHi, w.offLo, C.ink2, 0.55);
+      bar(ln, w.onLo, w.offHi, C.ink2, 0.2);
+      bar(ln, w.onHi, w.offLo, C.ink2, 0.55);
+      const head = `<b>${S} side, for ${esc(L.want || L.c)}</b> (times in dits from the letter's start)<br>`
+        + `Close it: ${w.why.join('; and ')}.<br>Then ${w.then}.<br>`;
+      stripHit(Math.max(left, X(w.onLo)), ln.y - 1, Math.min(right, X(w.offHi)), ln.y + ln.h + 1, head
+        + `<b>Light</b>: it may be closed from ${at(w.onLo)} to ${at(w.offHi)}. Darker: it must be, ${at(w.onHi)} to ${at(w.offLo)}.`);
+      if (X(w.offLo) - X(w.onHi) >= 2) stripHit(Math.max(left, X(w.onHi)), ln.y - 1, Math.min(right, X(w.offLo)), ln.y + ln.h + 1, head
+        + `<b>Darker</b>: it must be closed from ${at(w.onHi)} to ${at(w.offLo)}, whatever else you do. The light part around it is where it may be closed: ${at(w.onLo)} to ${at(w.offHi)}.`);
     }
   }
   if (d < 0) return;
@@ -1451,24 +1568,37 @@ function drawExpectedSides(ctx, C, L, ep, d, g) {
   const pressed = (side, t0, t1) => cs.some((k) => k.p === P[side] && k.start >= t0 && k.start <= t1);
   const heldIn = (side, t0, t1) => cs.some((k) => k.p === P[side] && k.start <= t1 && end(k) >= t0);
   const touched = (side, i) => pressed(side, plan.s[i], plan.c[i]) || (B ? heldIn(side, plan.s[i] + sp, plan.c[i]) : heldAt(side, plan.c[i]));
-  const bad = (side, t0, t1) => {
+  const bad = (side, t0, t1, html) => {
     const ln = sides[side], x0 = Math.max(left, X(t0)), x1 = Math.min(right, X(t1));
     if (x1 <= x0) return;
     roundRect(ctx, x0 - 1, ln.y - 2, x1 - x0 + 2, ln.h + 4, 4);
     ctx.fillStyle = C.bandCrit; ctx.fill();
     ctx.strokeStyle = C.crit; ctx.lineWidth = 1.5; ctx.stroke(); ctx.lineWidth = 1;
+    stripHit(x0 - 1, ln.y - 2, x1 + 1, ln.y + ln.h + 2, `<b>What went wrong</b> (${side ? 'dah' : 'dit'} side): ${html}`);
   };
+  const W = esc(L.want || L.c), sw = (n) => (n ? 'dah' : 'dit');
   if (d === 0) {   // the first element was the wrong one: the other side was pressed first
-    bad(ep[0] === '-' ? 1 : 0, L.start - dit, L.start + dit);
+    const x = ep[0] === '-' ? 1 : 0;
+    bad(x, L.start - dit, L.start + dit, `${W} starts with a ${sw(x)}, but the ${sw(1 - x)} side was pressed first. Start with the ${sw(x)} side.`);
     return;
   }
+  const elN = (i) => `the ${ord(i + 1)} element (a ${sw(ep[i] === '-' ? 1 : 0)})`;
   for (let i = 0; i < Math.min(d, ep.length); i++) {
     const x = ep[i] === '-' ? 1 : 0, y = 1 - x, nx = i + 1 < ep.length ? (ep[i + 1] === '-' ? 1 : 0) : -1;
     const ci = plan.c[i], from = B ? plan.s[i] + sp : plan.s[i];
-    if (nx === y) { if (!touched(y, i)) bad(y, from, ci); continue; }
-    if (nx === x && !heldAt(x, ci)) bad(x, ci - dit, ci);   // let go too soon: the element didn't repeat
-    if (nx < 0 && heldAt(x, ci)) bad(x, ci - dit, ci);      // still held at the end: another element
-    if (touched(y, i)) bad(y, from, ci);                     // the other side was touched: it was sent next
+    if (nx === y) {
+      if (!touched(y, i)) bad(y, from, ci, `the ${sw(y)} side wasn't touched during ${elN(i)}${B ? '' : ' or closed when it ended'}, so the keyer didn't send a ${sw(y)} next. Tap the ${sw(y)} side while ${elN(i)} is sounding.`);
+      continue;
+    }
+    if (nx === x && !heldAt(x, ci)) bad(x, ci - dit, ci, `the ${sw(x)} side was let go before ${elN(i)} ended (1 dit after its tone), so the ${sw(x)} wasn't repeated. Keep it closed until the next ${sw(x)} starts.`);
+    if (nx < 0 && heldAt(x, ci)) bad(x, ci - dit, ci, `the ${sw(x)} side was still closed when the last element ended (1 dit after its tone), so the keyer sent another ${sw(x)}. Let go while the last ${sw(x)} is still sounding.`);
+    if (touched(y, i)) {
+      const p = pressed(y, plan.s[i], ci);
+      bad(y, from, ci, `the ${sw(y)} side was ${p ? 'touched' : 'still closed'} during ${elN(i)}${!p && B && sp ? ' past the switchpoint' : ''}, so the keyer sent a ${sw(y)} next. `
+        + (p ? `Don't touch the ${sw(y)} side until ${elN(i)} has ended.`
+          : B ? `Let go of it ${sp ? `before the switchpoint of ${elN(i)}` : `before ${elN(i)} starts`}: Iambic B counts a side that is still held then.`
+            : `Let go of it before ${elN(i)} ends.`));
+    }
   }
 }
 
@@ -3188,7 +3318,7 @@ function frame() {
 function boot() {
   session.begin();
   tutor.load();
-  bindTabs(); bindSettings(); bindHistHover(); bindTutor(); bindDrill(); bindRef(); bindHelp(); bindHistory(); bindSelfTest(); bindDiagnostics();
+  bindTabs(); bindSettings(); bindHistHover(); bindStripHover(); bindTutor(); bindDrill(); bindRef(); bindHelp(); bindHistory(); bindSelfTest(); bindDiagnostics();
   bindFolds();
   if (location.hash) showTab(location.hash.slice(1));
   showVersion(); showCfg(); renderTiles(); drawHist(); renderGauge(); renderKeying(); renderTutor();

@@ -96,21 +96,22 @@
       <div class="card-h">
         <h2>Live timing</h2>
         <div class="legend">
-          <span><i class="sw sw-you"></i>You</span>
-          <span><i class="sw sw-board"></i>Board playback</span>
-          <span class="raw-only"><i class="sw sw-contact"></i>Paddle contact</span>
-          <span class="raw-only"><i class="sw sw-squeeze"></i>Squeeze (both sides closed)</span>
+          <span class="sub" title="Hover over (or tap) anything on the chart below to see what it is">Hover a mark for help</span>
+          <span title="What the keyer sent from your paddle: each bar a dit or dah, drawn to time"><i class="sw sw-you"></i>You</span>
+          <span title="What the board played: an example, or Hear it"><i class="sw sw-board"></i>Board playback</span>
+          <span class="raw-only" title="When each side of your paddle was actually closed, before the keyer"><i class="sw sw-contact"></i>Paddle contact</span>
+          <span class="raw-only" title="Both sides closed at once: normal iambic keying for letters that alternate"><i class="sw sw-squeeze"></i>Squeeze (both sides closed)</span>
           <span class="raw-only" title="The contact bounced as it closed; the board filtered the bounce out"><i class="sw sw-chatter"></i>Chatter (filtered)</span>
           <span class="mirror-only" title="The letter wanted, at perfect timing, started where yours started. The first element that differs is red in both lanes."><i class="sw sw-exp"></i>Expected</span>
           <span class="exp-sides" title="Under Expected: when each paddle side should be closed for the letter wanted. Light: may be closed; darker: must be. Red: your paddle broke the keyer's rule there, which made the mistake. Iambic modes only."><i class="sw sw-pwin"></i>Expected paddle (red: what went wrong)</span>
           <span class="mirror-only" title="Where the letter should have started: a 3-dit gap after the one before"><i class="sw sw-start"></i>Should have started</span>
           <span title="A letter the tutor or Aim for expected to be something else; the letter wanted is written over it"><i class="sw sw-miss"></i>Mistake</span>
           <span title="Let go before this line. Red: let go late or very close to it"><i class="sw sw-cutoff"></i>Cutoff (red: late)</span>
-          <span class="zone-key"><i class="zk good"></i>On target, 2.5–3.5 dits</span>
-          <span class="zone-key"><i class="zk warn"></i>Rushed or long</span>
+          <span class="zone-key" title="The gap between two letters, under the You lane: green when it is 2.5 to 3.5 dits"><i class="zk good"></i>On target, 2.5–3.5 dits</span>
+          <span class="zone-key" title="A gap under 2.5 dits (rushed) or over 3.5 (long). Red: so short the letters ran together"><i class="zk warn"></i>Rushed or long</span>
         </div>
       </div>
-      <div class="chartwrap"><canvas id="strip" height="200" aria-label="Timeline of your key presses and gaps, drawn to scale"></canvas></div>
+      <div class="chartwrap"><canvas id="strip" height="200" aria-label="Timeline of your key presses and gaps, drawn to scale. Hover over or tap any mark for what it means."></canvas><div class="tip wide" id="stripTip"></div></div>
       <div class="decoded" id="decoded" aria-live="polite"><span class="hint">Send something with the paddle…</span></div>
     </div>
 
