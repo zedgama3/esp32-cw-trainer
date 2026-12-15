@@ -102,6 +102,7 @@
           <span class="raw-only"><i class="sw sw-squeeze"></i>Squeeze (both sides closed)</span>
           <span class="raw-only" title="The contact bounced as it closed; the board filtered the bounce out"><i class="sw sw-chatter"></i>Chatter (filtered)</span>
           <span class="mirror-only" title="The letter wanted, at perfect timing, started where yours started. The first element that differs is red in both lanes."><i class="sw sw-exp"></i>Expected</span>
+          <span class="exp-sides" title="Under Expected: when each paddle side should be closed for the letter wanted. Light: may be closed; darker: must be. Red: your paddle broke the keyer's rule there, which made the mistake. Iambic modes only."><i class="sw sw-pwin"></i>Expected paddle (red: what went wrong)</span>
           <span class="mirror-only" title="Where the letter should have started: a 3-dit gap after the one before"><i class="sw sw-start"></i>Should have started</span>
           <span title="A letter the tutor or Aim for expected to be something else; the letter wanted is written over it"><i class="sw sw-miss"></i>Mistake</span>
           <span title="Let go before this line. Red: let go late or very close to it"><i class="sw sw-cutoff"></i>Cutoff (red: late)</span>
@@ -266,7 +267,7 @@
 
       <h3>Display</h3>
       <label class="chk"><input type="checkbox" id="setMirror"> Show expected keying</label>
-      <p class="sub">Adds an "Expected" lane under "You" on Live timing: the letter that was wanted (or, sending freely, the one you sent) at perfect timing, lined up with each of your letters. The first element that differs is red, and a green tick shows where the letter should have started. Saved in this browser.</p>
+      <p class="sub">Adds an "Expected" lane under "You" on Live timing: the letter that was wanted (or, sending freely, the one you sent) at perfect timing, lined up with each of your letters. The first element that differs is red, and a green tick shows where the letter should have started. With raw paddle input on too (iambic modes), it also shows when each paddle side should be closed, and marks in red where your paddle made a mistake. Saved in this browser.</p>
       <label class="chk"><input type="checkbox" id="setRaw"> Show raw paddle input</label>
       <p class="sub">Adds the "Dit side" and "Dah side" lanes to Live timing: exactly when each side of the paddle was closed, where both were closed at once, and contact chatter. Saved in this browser.</p>
 

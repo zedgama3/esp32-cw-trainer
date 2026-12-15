@@ -425,6 +425,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .sw-chatter { width: 2px !important; height: 12px !important; background: var(--crit); border-radius: 0 !important; }
 .sw-exp { background: color-mix(in srgb, var(--series-you) 15%, transparent); box-shadow: inset 0 0 0 1.5px var(--series-you); }
 .sw-start { width: 0 !important; height: 12px !important; border-left: 2px solid var(--good); background: none !important; border-radius: 0 !important; }
+.sw-pwin { background: linear-gradient(to right, color-mix(in srgb, var(--ink2) 20%, transparent) 50%, color-mix(in srgb, var(--ink2) 55%, transparent) 50%); }
 .sw-miss { background: var(--band-crit); box-shadow: inset 0 0 0 1.5px var(--crit); }
 .sw-cutoff { width: 0 !important; height: 12px !important; border-left: 1.5px dashed var(--ink2); background: none !important; border-radius: 0 !important; }
 /* ---------- self-test ---------- */

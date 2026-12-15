@@ -385,11 +385,14 @@ function bindDiagnostics() {
   const showRaw = () => {
     $('setRaw').checked = prefs.raw;
     document.querySelectorAll('.raw-only').forEach((e) => (e.hidden = !prefs.raw));
+    showExpSides();
   };
+  const showExpSides = () => document.querySelectorAll('.exp-sides').forEach((e) => (e.hidden = !(prefs.raw && prefs.mirror)));
   $('setRaw').addEventListener('change', () => { prefs.raw = $('setRaw').checked; presets.saveUi(); showRaw(); });
   const showMirror = () => {
     $('setMirror').checked = prefs.mirror;
     document.querySelectorAll('.mirror-only').forEach((e) => (e.hidden = !prefs.mirror));
+    showExpSides();
   };
   $('setMirror').addEventListener('change', () => { prefs.mirror = $('setMirror').checked; presets.saveUi(); showMirror(); });
   showMirror();
@@ -1150,7 +1153,8 @@ function showTip(tip, html, x, y) {
 function drawStrip() {
   const cv = $('strip');
   if (!cv.offsetParent) return;  // tab hidden
-  cv.dataset.h = prefs.mirror ? 236 : 200;   // the Expected lane makes it taller
+  const expSides = prefs.mirror && prefs.raw && board.cfg.mode !== 'S';   // expected paddle sides, under Expected
+  cv.dataset.h = 200 + (prefs.mirror ? 36 : 0) + (expSides ? 30 : 0);   // the Expected lanes make it taller
   const { ctx, w, h } = fitCanvas(cv);
   const C = { ink: cssVar('--ink'), ink2: cssVar('--ink2'), grid: cssVar('--grid'), axis: cssVar('--axis'),
     you: cssVar('--series-you'), board: cssVar('--series-board'), good: cssVar('--good'), warn: cssVar('--warn'),
@@ -1169,7 +1173,8 @@ function drawStrip() {
   const laneBoard = { y: 18, h: 14 }, laneYou = { y: 104, h: 22 };
   const laneDit = { y: 46, h: 8 }, laneDah = { y: 60, h: 8 };   // raw paddle contacts
   const laneExp = { y: laneYou.y + laneYou.h + 4, h: 16 };       // what was expected, hanging under You like a mirror
-  const gapY = (prefs.mirror ? laneExp.y + laneExp.h : laneYou.y + laneYou.h) + 12;
+  const laneExpDit = { y: laneExp.y + laneExp.h + 8, h: 8 }, laneExpDah = { y: laneExp.y + laneExp.h + 22, h: 8 };
+  const gapY = (expSides ? laneExpDah.y + laneExpDah.h : prefs.mirror ? laneExp.y + laneExp.h : laneYou.y + laneYou.h) + 12;
 
   // Dit grid (one faint line per dit)
   ctx.strokeStyle = C.grid;
@@ -1191,6 +1196,10 @@ function drawStrip() {
   if (prefs.mirror) {
     ctx.font = '11px system-ui, sans-serif';
     ctx.fillText('Expected', 8, laneExp.y + laneExp.h / 2);
+    if (expSides) {
+      ctx.fillText('Dit side', 8, laneExpDit.y + laneExpDit.h / 2);
+      ctx.fillText('Dah side', 8, laneExpDah.y + laneExpDah.h / 2);
+    }
     ctx.font = '12px system-ui, sans-serif';
   }
   if (prefs.raw) {
@@ -1280,7 +1289,7 @@ function drawStrip() {
       ctx.setLineDash([]);
     }
 
-    if (prefs.mirror) drawExpected(ctx, C, L, tl.letters[i - 1], { X, left, right, laneYou, laneExp, boardNow });
+    if (prefs.mirror) drawExpected(ctx, C, L, tl.letters[i - 1], { X, left, right, laneYou, laneExp, boardNow, sides: expSides ? [laneExpDit, laneExpDah] : null });
 
     const P = tl.letters[i - 1];
     if (!P || L.gap < 0 || L.gap > 12) continue;
@@ -1318,7 +1327,7 @@ function drawStrip() {
 // element that differs is red in both lanes. A green tick shows where the letter should have
 // started: a 3-dit gap after the one before.
 function drawExpected(ctx, C, L, P, g) {
-  const { X, left, right, laneYou, laneExp, boardNow } = g;
+  const { X, left, right, laneYou, laneExp, boardNow, sides } = g;
   const want = L.want !== undefined ? L.want : L.c;
   const ep = want && want !== '*' && want !== '<HH>' ? pat(want) : '';
   const dit = board.ditMs;
@@ -1352,6 +1361,7 @@ function drawExpected(ctx, C, L, P, g) {
       }
     }
     ctx.lineWidth = 1;
+    if (sides) drawExpectedSides(ctx, C, L, ep, d, g);
   }
   // Where it should have started (not after a word gap).
   if (P && L.gap >= 0 && gapZone(L.gap) !== 'word') {
@@ -1361,6 +1371,104 @@ function drawExpected(ctx, C, L, P, g) {
       ctx.beginPath(); ctx.moveTo(x, laneExp.y - 2); ctx.lineTo(x, laneExp.y + laneExp.h + 2); ctx.stroke();
       ctx.lineWidth = 1;
     }
+  }
+}
+
+// The paddle, as the keyer needs it for pattern `pat` starting at t0 (the Iambic A / B rules of
+// firmware/main/keyer.cpp, planned as firmware/main/randkey.cpp does: the fewest presses).
+// Element i starts at s[i]; one dit after its tone ends, at c[i], the keyer picks the next one
+// from the sides held then and the other side's remembered touch. With X the element's side and
+// Y the other: next X = X held at c, Y clear; next Y = Y touched; nothing = X up at c, Y clear.
+// Touched = newly pressed between s and c, or held at c (A) / at any moment from the switchpoint
+// to c (B). Returns, per side (0 dit, 1 dah), each press's window: it may be closed from onLo to
+// offHi and must be from onHi to offLo. Also the element times. null if no plan fits.
+const MIN_PRESS = 12;   // ms: a touch shorter than this may not get past the board's debounce
+function paddlePlan(pat, t0, mode, dit, sp) {
+  const B = mode === 'B', n = pat.length, s = [], c = [];
+  let t = t0;
+  for (let i = 0; i < n; i++) { s.push(t); t += (pat[i] === '-' ? 3 : 1) * dit + dit; c.push(t); }
+  const sides = [[], []];
+  for (let side = 0; side < 2; side++) {
+    const r = [];
+    for (let i = 0; i < n; i++) {
+      const x = pat[i] === '-' ? 1 : 0, nx = i + 1 < n ? (pat[i + 1] === '-' ? 1 : 0) : -1;
+      if (side === x) {
+        if (i === 0) r.push({ down: true, a: t0, b: t0 + MIN_PRESS, tap: Infinity });   // the press that starts it
+        if (nx === x) r.push({ down: true, a: c[i], b: c[i], tap: Infinity });           // held at the decision: repeats
+        else if (nx < 0) r.push({ down: false, a: c[i], b: c[i] });                      // let go before the last decision
+      } else if (nx === side) {   // touched: sent next
+        r.push(B ? { down: true, a: c[i], b: s[i] + sp, tap: s[i] } : { down: true, a: c[i], b: c[i], tap: s[i] });
+      } else {                    // clear
+        r.push(B ? { down: false, a: s[i] + sp, b: c[i] } : { down: false, a: c[i], b: c[i] });
+      }
+    }
+    const starts = (pat[0] === '-' ? 1 : 0) === side;
+    let earliest = t0, j = 0;
+    while (j < r.length) {
+      if (!r[j].down) { earliest = Math.max(earliest, r[j].b); j++; continue; }
+      let g = j;
+      while (g + 1 < r.length && r[g + 1].down) g++;
+      if (g + 1 >= r.length) return null;
+      const onLo = starts && j === 0 ? t0 : earliest, onHi = starts && j === 0 ? t0 : r[j].a;
+      if (onLo > onHi) return null;
+      let offLo = onHi + MIN_PRESS;
+      for (let q = j; q <= g; q++) offLo = Math.max(offLo, onHi >= r[q].tap ? onHi + MIN_PRESS : r[q].b);
+      const offHi = r[g + 1].a;
+      if (offLo > offHi) return null;
+      sides[side].push({ onLo, onHi, offLo, offHi });
+      j = g + 1;
+    }
+  }
+  return { s, c, sides };
+}
+
+// Under the Expected lane: when each paddle side should be closed for the letter wanted (light:
+// may be closed; darker: must be). Where your actual contacts broke a rule the keyer used before
+// the first wrong element, that side's window is red: this is what made the mistake.
+function drawExpectedSides(ctx, C, L, ep, d, g) {
+  const { X, left, right, sides, boardNow } = g;
+  const dit = board.ditMs, sp = Math.round(((board.cfg.sp || 0) * dit) / 100), B = board.cfg.mode === 'B';
+  const plan = paddlePlan(ep, L.start, board.cfg.mode, dit, sp);
+  if (!plan) return;
+  const bar = (ln, t0, t1, fill, alpha) => {
+    const x0 = Math.max(left, X(t0)), x1 = Math.min(right, X(t1));
+    if (x1 <= x0) return;
+    ctx.globalAlpha = alpha; ctx.fillStyle = fill;
+    roundRect(ctx, x0, ln.y, Math.max(2, x1 - x0), ln.h, 3); ctx.fill();
+    ctx.globalAlpha = 1;
+  };
+  for (let side = 0; side < 2; side++) {
+    for (const w of plan.sides[side]) {
+      bar(sides[side], w.onLo, w.offHi, C.ink2, 0.2);
+      bar(sides[side], w.onHi, w.offLo, C.ink2, 0.55);
+    }
+  }
+  if (d < 0) return;
+  // Check the decisions that led to the first wrong element against what your paddle did.
+  const P = ['d', 'h'], cs = tl.contacts;
+  const end = (k) => k.end ?? boardNow;
+  const heldAt = (side, t) => cs.some((k) => k.p === P[side] && k.start <= t && end(k) >= t);
+  const pressed = (side, t0, t1) => cs.some((k) => k.p === P[side] && k.start >= t0 && k.start <= t1);
+  const heldIn = (side, t0, t1) => cs.some((k) => k.p === P[side] && k.start <= t1 && end(k) >= t0);
+  const touched = (side, i) => pressed(side, plan.s[i], plan.c[i]) || (B ? heldIn(side, plan.s[i] + sp, plan.c[i]) : heldAt(side, plan.c[i]));
+  const bad = (side, t0, t1) => {
+    const ln = sides[side], x0 = Math.max(left, X(t0)), x1 = Math.min(right, X(t1));
+    if (x1 <= x0) return;
+    roundRect(ctx, x0 - 1, ln.y - 2, x1 - x0 + 2, ln.h + 4, 4);
+    ctx.fillStyle = C.bandCrit; ctx.fill();
+    ctx.strokeStyle = C.crit; ctx.lineWidth = 1.5; ctx.stroke(); ctx.lineWidth = 1;
+  };
+  if (d === 0) {   // the first element was the wrong one: the other side was pressed first
+    bad(ep[0] === '-' ? 1 : 0, L.start - dit, L.start + dit);
+    return;
+  }
+  for (let i = 0; i < Math.min(d, ep.length); i++) {
+    const x = ep[i] === '-' ? 1 : 0, y = 1 - x, nx = i + 1 < ep.length ? (ep[i + 1] === '-' ? 1 : 0) : -1;
+    const ci = plan.c[i], from = B ? plan.s[i] + sp : plan.s[i];
+    if (nx === y) { if (!touched(y, i)) bad(y, from, ci); continue; }
+    if (nx === x && !heldAt(x, ci)) bad(x, ci - dit, ci);   // let go too soon: the element didn't repeat
+    if (nx < 0 && heldAt(x, ci)) bad(x, ci - dit, ci);      // still held at the end: another element
+    if (touched(y, i)) bad(y, from, ci);                     // the other side was touched: it was sent next
   }
 }
 
