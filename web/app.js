@@ -387,6 +387,12 @@ function bindDiagnostics() {
     document.querySelectorAll('.raw-only').forEach((e) => (e.hidden = !prefs.raw));
   };
   $('setRaw').addEventListener('change', () => { prefs.raw = $('setRaw').checked; presets.saveUi(); showRaw(); });
+  const showMirror = () => {
+    $('setMirror').checked = prefs.mirror;
+    document.querySelectorAll('.mirror-only').forEach((e) => (e.hidden = !prefs.mirror));
+  };
+  $('setMirror').addEventListener('change', () => { prefs.mirror = $('setMirror').checked; presets.saveUi(); showMirror(); });
+  showMirror();
   $('setLog').checked = prefs.log;
   $('setLog').addEventListener('change', () => { prefs.log = $('setLog').checked; presets.saveUi(); datalog.status(); });
   $('logDownload').addEventListener('click', () => datalog.download());
@@ -818,7 +824,7 @@ function applyGapScale() {
 // shows number boxes instead, and only then can sending's Farnsworth be set apart.
 const PSTORE = 'cw.presets.v1', USTORE = 'cw.ui.v1';
 // Page preferences (Settings → Diagnostics), saved with the speed mode in cw.ui.v1
-const prefs = { raw: true, log: false, fold: null, awake: true, rh: 'bars' };
+const prefs = { mirror: true, raw: true, log: false, fold: null, awake: true, rh: 'bars' };
 const DEFAULT_PRESETS = [
   { name: 'Gentle start', w: 12, f: 5, d: 'Slow, roomy letters for your very first sessions. Move up once a few letters feel familiar.' },
   { name: 'First letters', w: 15, f: 6, d: 'Learning your first letters, with lots of thinking time between them.' },
@@ -840,6 +846,7 @@ const presets = {
       const u = JSON.parse(localStorage.getItem(USTORE)) || {};
       this.manual = !!(u.manual ?? u.custom);
       prefs.raw = u.raw ?? true;
+      prefs.mirror = u.mirror ?? true;
       prefs.log = !!u.log;
       if (Array.isArray(u.fold)) prefs.fold = u.fold;
       prefs.awake = u.awake ?? true;
@@ -848,7 +855,7 @@ const presets = {
     if (!prefs.fold) prefs.fold = [...FOLD_DEFAULT];
   },
   save() { localStorage.setItem(PSTORE, JSON.stringify(this.list)); },
-  saveUi() { localStorage.setItem(USTORE, JSON.stringify({ manual: this.manual, raw: prefs.raw, log: prefs.log, fold: prefs.fold, awake: prefs.awake, rh: prefs.rh })); },
+  saveUi() { localStorage.setItem(USTORE, JSON.stringify({ manual: this.manual, raw: prefs.raw, mirror: prefs.mirror, log: prefs.log, fold: prefs.fold, awake: prefs.awake, rh: prefs.rh })); },
   // 0 and anything >= letters both mean "no stretch"
   norm: (w, f) => (f > 0 && f < w ? f : 0),
   label(p) { return `${p.name}: ${p.w}${this.norm(p.w, p.f) ? '/' + p.f : ''} WPM`; },
@@ -1143,10 +1150,12 @@ function showTip(tip, html, x, y) {
 function drawStrip() {
   const cv = $('strip');
   if (!cv.offsetParent) return;  // tab hidden
+  cv.dataset.h = prefs.mirror ? 236 : 200;   // the Expected lane makes it taller
   const { ctx, w, h } = fitCanvas(cv);
   const C = { ink: cssVar('--ink'), ink2: cssVar('--ink2'), grid: cssVar('--grid'), axis: cssVar('--axis'),
     you: cssVar('--series-you'), board: cssVar('--series-board'), good: cssVar('--good'), warn: cssVar('--warn'),
     crit: cssVar('--crit'), surface: cssVar('--surface'), bandCrit: cssVar('--band-crit') };
+  C.youSoft = C.you + '26';   // the You colour at 15% for the Expected lane's fill (the CSS value is #rrggbb)
   ctx.clearRect(0, 0, w, h);
 
   const dit = board.ditMs;
@@ -1159,6 +1168,8 @@ function drawStrip() {
 
   const laneBoard = { y: 18, h: 14 }, laneYou = { y: 104, h: 22 };
   const laneDit = { y: 46, h: 8 }, laneDah = { y: 60, h: 8 };   // raw paddle contacts
+  const laneExp = { y: laneYou.y + laneYou.h + 4, h: 16 };       // what was expected, hanging under You like a mirror
+  const gapY = (prefs.mirror ? laneExp.y + laneExp.h : laneYou.y + laneYou.h) + 12;
 
   // Dit grid (one faint line per dit)
   ctx.strokeStyle = C.grid;
@@ -1177,6 +1188,11 @@ function drawStrip() {
   ctx.textBaseline = 'middle';
   ctx.fillText('Board', 8, laneBoard.y + laneBoard.h / 2);
   ctx.fillText('You', 8, laneYou.y + laneYou.h / 2);
+  if (prefs.mirror) {
+    ctx.font = '11px system-ui, sans-serif';
+    ctx.fillText('Expected', 8, laneExp.y + laneExp.h / 2);
+    ctx.font = '12px system-ui, sans-serif';
+  }
   if (prefs.raw) {
     ctx.font = '11px system-ui, sans-serif';
     ctx.fillText('Dit side', 8, laneDit.y + laneDit.h / 2);
@@ -1264,13 +1280,15 @@ function drawStrip() {
       ctx.setLineDash([]);
     }
 
+    if (prefs.mirror) drawExpected(ctx, C, L, tl.letters[i - 1], { X, left, right, laneYou, laneExp, boardNow });
+
     const P = tl.letters[i - 1];
     if (!P || L.gap < 0 || L.gap > 12) continue;
     const zone = gapZone(L.gap);
     if (zone === 'word') continue;
     const gx0 = X(P.end), gx1 = X(L.start);
     if (gx1 < left || gx0 > right) continue;
-    const y = laneYou.y + laneYou.h + 12;
+    const y = gapY;
     ctx.strokeStyle = zone === 'good' ? C.good : zone === 'crit' ? C.crit : C.warn;
     ctx.lineWidth = 3;
     ctx.lineCap = 'round';
@@ -1292,6 +1310,58 @@ function drawStrip() {
   ctx.textAlign = 'right';
   ctx.fillText('Gap numbers are in dits · each faint line is one dit', right, sy - 2);
   ctx.textAlign = 'left';
+}
+
+// The Expected lane: the letter that was wanted (the tutor's or Aim for's target, or in free
+// sending the letter you sent) at perfect timing, started where your letter started, so the
+// inside of each letter lines up. Outlines hang under the You lane like a mirror. The first
+// element that differs is red in both lanes. A green tick shows where the letter should have
+// started: a 3-dit gap after the one before.
+function drawExpected(ctx, C, L, P, g) {
+  const { X, left, right, laneYou, laneExp, boardNow } = g;
+  const want = L.want !== undefined ? L.want : L.c;
+  const ep = want && want !== '*' && want !== '<HH>' ? pat(want) : '';
+  const dit = board.ditMs;
+  if (ep) {
+    const ap = L.p || '';
+    let d = -1;
+    for (let k = 0; k < Math.max(ap.length, ep.length); k++) if (ap[k] !== ep[k]) { d = k; break; }
+    let t = L.start;
+    [...ep].forEach((e, k) => {
+      const t1 = t + (e === '-' ? 3 : 1) * dit;
+      const x0 = Math.max(left, X(t)), x1 = Math.min(right, X(t1));
+      t = t1 + dit;
+      if (x1 <= x0) return;
+      roundRect(ctx, x0 + 0.75, laneExp.y + 0.75, Math.max(2, x1 - x0 - 1.5), laneExp.h - 1.5, 4);
+      ctx.fillStyle = k === d ? C.bandCrit : C.youSoft;
+      ctx.fill();
+      ctx.strokeStyle = k === d ? C.crit : C.you;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    });
+    // The same element in what you sent: outlined in red.
+    if (d >= 0 && d < ap.length) {
+      const els = tl.marks.filter((m) => m.src === 'k' && m.start >= L.start - 1 && m.start <= L.end + 1);
+      const m = els[d];
+      if (m) {
+        const x0 = Math.max(left, X(m.start)), x1 = Math.min(right, X(m.end ?? boardNow));
+        if (x1 > x0) {
+          roundRect(ctx, x0 - 2, laneYou.y - 2, x1 - x0 + 4, laneYou.h + 4, 5);
+          ctx.strokeStyle = C.crit; ctx.lineWidth = 2; ctx.stroke();
+        }
+      }
+    }
+    ctx.lineWidth = 1;
+  }
+  // Where it should have started (not after a word gap).
+  if (P && L.gap >= 0 && gapZone(L.gap) !== 'word') {
+    const x = Math.round(X(P.end + 3 * board.unitMs)) + 0.5;
+    if (x >= left && x <= right) {
+      ctx.strokeStyle = C.good; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(x, laneExp.y - 2); ctx.lineTo(x, laneExp.y + laneExp.h + 2); ctx.stroke();
+      ctx.lineWidth = 1;
+    }
+  }
 }
 
 function addDecoded(L) {
